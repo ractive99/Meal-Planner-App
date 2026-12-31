@@ -1340,7 +1340,7 @@
                 <div class="panel-box">
                     <div class="shopping-header">
                         <div>
-                            <h2>🛒 2-Week Shopping List</h2>
+                            <h2 id="shoppingListTitle">🛒 2-Week Shopping List</h2>
                             <div class="hint" style="margin-bottom: 0;" id="shoppingSubtitle">Ingredients from your scheduled meals &amp; extra items</div>
                         </div>
                         <div class="shopping-actions">
@@ -2032,6 +2032,7 @@
                         return Object.assign({}, r, {
                             id: Number(r.id) || Number(p.recipe_id) || pid,
                             plan_item_id: pid,
+                            recipe_id: Number(p.recipe_id) || 0,
                             plan_date: d,
                             user_id: Number(p.user_id || qUserId),
                             name: resolvedName,
@@ -2114,6 +2115,7 @@
                         }
                         entry.recipe_id = eatOutRec.id;
                         entry.category = 'eating_out';
+                        entry.custom_label = '';
                         entry.name = eatOutRec.name;
                         entry.recipe_name = eatOutRec.name;
                         takeoutName = eatOutRec.name;
@@ -2134,9 +2136,6 @@
                 // POST /api/plan/surprise -> fills empty days based on req.scope
                 if (path === '/api/plan/surprise' && method === 'POST') {
                     const uid = Number(body.user_id || qUserId);
-                    const userMeals = db.recipes.filter(function(r) {
-                        return Number(r.user_id) === uid && (r.category || 'meal') === 'meal';
-                    });
                     const now = new Date();
                     const daysSinceSun = now.getDay();
                     const winStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceSun);
@@ -2146,45 +2145,54 @@
                         const d = String(dt.getDate()).padStart(2, '0');
                         return y + '-' + m + '-' + d;
                     }
-                    const scope = body.scope || 'two_weeks';
-                    let targetDates = [];
-                    if (scope === 'this_week') {
-                        for (let i = 0; i < 7; i++) targetDates.push(isoLocal(new Date(winStart.getFullYear(), winStart.getMonth(), winStart.getDate() + i)));
-                    } else if (scope === 'next_week') {
-                        for (let i = 7; i < 14; i++) targetDates.push(isoLocal(new Date(winStart.getFullYear(), winStart.getMonth(), winStart.getDate() + i)));
-                    } else if (scope === 'four_weeks') {
-                        for (let i = 0; i < 28; i++) targetDates.push(isoLocal(new Date(winStart.getFullYear(), winStart.getMonth(), winStart.getDate() + i)));
-                    } else {
-                        for (let i = 0; i < 14; i++) targetDates.push(isoLocal(new Date(winStart.getFullYear(), winStart.getMonth(), winStart.getDate() + i)));
-                    }
-                    if (userMeals.length > 0) {
-                        targetDates.forEach(function(dStr) {
-                            const hasAny = db.plan.some(function(p) {
-                                return Number(p.user_id) === uid && (p.plan_date || p.date) === dStr;
-                            });
-                            if (!hasAny) {
-                                const pick = userMeals[Math.floor(Math.random() * userMeals.length)];
-                                const planId = newId();
-                                db.plan.push({
-                                    id: planId,
-                                    plan_item_id: planId,
-                                    user_id: uid,
-                                    plan_date: dStr,
-                                    recipe_id: pick.id,
-                                    category: pick.category || 'meal',
-                                    custom_label: '',
-                                    name: pick.name,
-                                    recipe_name: pick.name
-                                });
-                            }
+                    const days = { this_week: [0, 7], next_week: [7, 14] }[body.scope] || [0, 14];
+                    const windowDates = [];
+                    for (let i = 0; i < 14; i++) windowDates.push(isoLocal(new Date(winStart.getFullYear(), winStart.getMonth(), winStart.getDate() + i)));
+                    const planned = db.plan.filter(function(p) { return windowDates.includes(p.plan_date); });
+                    const emptyDates = windowDates.slice(days[0], days[1]).filter(function(d) {
+                        return d >= isoLocal(now) && !planned.some(function(p) { return p.plan_date === d; });
+                    });
+                    if (!emptyDates.length) return jsonResp({ filled_count: 0 }, 200);
+
+                    const candidates = db.recipes.filter(function(r) {
+                        const cat = r.category || 'meal';
+                        return (cat === 'meal' || (body.include_family && cat === 'family')) && (!body.kid_friendly_only || r.kid_friendly);
+                    });
+                    if (!candidates.length) return jsonResp({ detail: 'No meals match those choices.' }, 400);
+
+                    // Prefer meals not already on the calendar, then the ones made longest ago.
+                    let pool = candidates.filter(function(r) { return !planned.some(function(p) { return Number(p.recipe_id) === Number(r.id); }); });
+                    if (pool.length < emptyDates.length) pool = candidates;
+                    const shuffled = function(list) {
+                        return list.map(function(r) { return { r: r, k: Math.random() }; }).sort(function(a, b) { return a.k - b.k; }).map(function(x) { return x.r; });
+                    };
+                    const lastUsed = {};
+                    db.plan.forEach(function(p) {
+                        if (p.plan_date > (lastUsed[p.recipe_id] || '')) lastUsed[p.recipe_id] = p.plan_date;
+                    });
+                    pool = shuffled(pool).sort(function(a, b) { return (lastUsed[a.id] || '').localeCompare(lastUsed[b.id] || ''); });
+                    pool = shuffled(pool.slice(0, emptyDates.length * 2));
+                    emptyDates.forEach(function(d, i) {
+                        const pick = pool[i % pool.length];
+                        const planId = newId();
+                        db.plan.push({
+                            id: planId,
+                            plan_item_id: planId,
+                            user_id: uid,
+                            plan_date: d,
+                            recipe_id: pick.id,
+                            category: pick.category || 'meal',
+                            custom_label: '',
+                            name: pick.name,
+                            recipe_name: pick.name
                         });
-                        saveDB(db);
-                    }
-                    return jsonResp({ status: 'ok' }, 200);
+                    });
+                    saveDB(db);
+                    return jsonResp({ filled_count: emptyDates.length }, 200);
                 }
 
                 // --- PANTRY ---
-                const pantryItemMatch = path.match(/^\/api\/pantry\/(\d+)$/);
+                const pantryItemMatch = path.match(/^\/api\/pantry\/(\d+)(?:\/(?:edit|location))?$/);
                 if (pantryItemMatch) {
                     const pId = Number(pantryItemMatch[1]);
                     const pIdx = db.pantry.findIndex(function(x) { return Number(x.id) === pId; });
@@ -2249,7 +2257,7 @@
                 if (path.indexOf('/api/pantry') === 0 && method === 'POST' && path !== '/api/pantry') {
                     // Handles /api/pantry/batch, /api/pantry/bulk, /api/pantry/from-shopping, /api/pantry/move-checked
                     const loc = body.location || 'Pantry';
-                    const defQty = Number(body.default_qty || 1);
+                    const defQty = Number(body.default_quantity || 1);
                     if (Array.isArray(body.items)) {
                         body.items.forEach(function(it) {
                             const name = (typeof it === 'string' ? it : (it.name || it.item || '')).trim();
@@ -2266,7 +2274,7 @@
                             }
                         });
                         saveDB(db);
-                        return jsonResp({ status: 'added' }, 200);
+                        return jsonResp({ status: 'added', count: body.items.length }, 200);
                     }
                     const rawText = body.items_text || body.raw_text || body.text || '';
                     const lines = String(rawText).split(/[\n,]+/).map(function(s) { return s.trim(); }).filter(Boolean);
@@ -2284,7 +2292,7 @@
                         }
                     });
                     saveDB(db);
-                    return jsonResp({ status: 'added' }, 200);
+                    return jsonResp({ status: 'added', count: lines.length }, 200);
                 }
                 if (path === '/api/pantry/clear' && method === 'DELETE') {
                     db.pantry = db.pantry.filter(function(x) { return Number(x.user_id || 1) !== qUserId; });
@@ -2383,7 +2391,7 @@
                     }
                 }
 
-                return jsonResp({ status: 'ok' }, 200);
+                return jsonResp({ detail: 'Not found' }, 404);
             };
             if ('serviceWorker' in navigator) {
                 window.addEventListener('load', function() {
@@ -2395,6 +2403,11 @@
 
         <script>
             const currentUserId = 1; // everyone shares one plan
+
+            // Text placed inside an onclick="fn('...')" attribute; read back with decodeURIComponent.
+            function jsArg(text) {
+                return encodeURIComponent(text).replace(/'/g, '%27');
+            }
             let recipes = [];
             let planMap = {};
             let allPlanItems = [];
@@ -2711,6 +2724,7 @@
                 });
                 renderPills();
                 renderCalendar();
+                renderPantryList();
                 renderShoppingList();
                 renderHistoryAndFavorites();
                 populateQuickScheduleDates();
@@ -2828,7 +2842,7 @@
                     current.setDate(startDate.getDate() + i);
                     const iso = formatISO(current);
                     const isToday = iso === todayISO;
-                    const weekTag = i < 7 ? 'This Week' : 'Next Week';
+                    const weekTag = ['This Week', 'Next Week', 'Week 3', 'Week 4'][Math.floor(i / 7)];
                     const label = `${dayNames[current.getDay()]}, ${monthNames[current.getMonth()]} ${current.getDate()}${isToday ? ' (TODAY)' : ''} — ${weekTag}`;
                     optionsHTML += `<option value="${iso}" ${isToday ? 'selected' : ''}>${label}</option>`;
                 }
@@ -3229,7 +3243,7 @@
                                  onclick="event.stopPropagation(); if (!suppressCardClick) openEditModal(${item.id}, '${iso}')">
                                 <div class="card-top-actions">
                                     ${cat !== 'eating_out' ? `<button class="swap-eatout-btn" title="Skip meal & swap to Takeout (moves meal to On Hand)"
-                                            onclick="event.stopPropagation(); swapToEatOut(${item.plan_item_id}, '${encodeURIComponent(item.name)}')">🍔</button>` : ''}
+                                            onclick="event.stopPropagation(); swapToEatOut(${item.plan_item_id}, '${jsArg(item.name)}')">🍔</button>` : ''}
                                     <button class="clear-meal" title="Remove from day"
                                             onclick="event.stopPropagation(); removePlanItem(${item.plan_item_id})">✕</button>
                                 </div>
@@ -3620,8 +3634,8 @@
                                     <span class="qty-val">${qty}</span>
                                     <button type="button" class="qty-btn" onclick="adjustPantryQty(${p.id}, 1)" title="Increase quantity">+</button>
                                 </div>
-                                <button type="button" title="Edit item" style="padding: 0.28rem 0.5rem; min-height: 30px; font-size: 0.82rem;" onclick="editPantryItem(${p.id}, '${encodeURIComponent(p.name)}', ${qty})">✏️</button>
-                                <button type="button" class="shop-delete" title="Delete item" onclick="deletePantryItem(${p.id}, '${encodeURIComponent(p.name)}')">✕</button>
+                                <button type="button" title="Edit item" style="padding: 0.28rem 0.5rem; min-height: 30px; font-size: 0.82rem;" onclick="editPantryItem(${p.id}, '${jsArg(p.name)}', ${qty})">✏️</button>
+                                <button type="button" class="shop-delete" title="Delete item" onclick="deletePantryItem(${p.id}, '${jsArg(p.name)}')">✕</button>
                             </div>
                         </div>
                     `;
@@ -3753,7 +3767,7 @@
                 checkedItems.forEach(it => {
                     const loc = guessPantryLocation(it.label);
                     const qty = Math.max(1, Number(it.count || 1));
-                    grouped[loc].push(`${it.label} x${qty}`);
+                    grouped[loc].push({ name: it.label, quantity: qty });
                 });
 
                 for (const [loc, entries] of Object.entries(grouped)) {
@@ -3763,8 +3777,7 @@
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             location: loc,
-                            default_quantity: 1,
-                            items_text: entries.join(', ')
+                            items: entries
                         })
                     });
                     if (!res.ok) {
@@ -3795,7 +3808,7 @@
                     return `${mark} ${it.label}${mult}`;
                 });
                 try {
-                    await navigator.clipboard.writeText(lines.join('\\n'));
+                    await navigator.clipboard.writeText(lines.join('\n'));
                     showToast("Copied shopping list to clipboard ✓");
                 } catch (err) {
                     showToast("Could not copy automatically");
@@ -3813,7 +3826,7 @@
                     const mult = it.count > 1 ? ` (x${it.count})` : '';
                     return `• ${it.label}${mult}`;
                 });
-                const messageBody = `🛒 Shopping List:\n${lines.join('\\n')}`;
+                const messageBody = `🛒 Shopping List:\n${lines.join('\n')}`;
                 const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
                 if (isMobile) {
@@ -3952,7 +3965,7 @@
                 const srcTitle = entry
                     ? (entry.source === 'walmart' ? 'Walmart avg price (tap to edit)' : (entry.source === 'manual' ? 'Custom saved price (tap to edit)' : 'Estimated avg price (tap to edit)'))
                     : 'Tap to set price';
-                const pricePillHTML = `<span class="price-pill ${srcClass}" title="${srcTitle}" onclick="event.stopPropagation(); promptEditItemPrice('${encodeURIComponent(it.label)}', ${unitPrice})">$${linePrice.toFixed(2)}</span>`;
+                const pricePillHTML = `<span class="price-pill ${srcClass}" title="${srcTitle}" onclick="event.stopPropagation(); promptEditItemPrice('${jsArg(it.label)}', ${unitPrice})">$${linePrice.toFixed(2)}</span>`;
 
                 if (it.isCustom) {
                     return `
@@ -3970,11 +3983,11 @@
                     `;
                 }
 
-                const safeKey = it.key.replace(/'/g, "\\'");
+                const toggleCall = `toggleGroceryCheck(decodeURIComponent('${jsArg(it.key)}'))`;
                 return `
-                    <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="toggleGroceryCheck('${safeKey}')">
+                    <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="${toggleCall}">
                         <div class="shop-left">
-                            <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); toggleGroceryCheck('${safeKey}')">
+                            <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); ${toggleCall}">
                             <span class="shop-name">${it.label}${it.count > 1 ? ` <strong>(×${it.count})</strong>` : ''}</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.5rem;">
@@ -3986,6 +3999,7 @@
             }
 
             function renderShoppingList() {
+                document.getElementById('shoppingListTitle').textContent = `🛒 ${calendarWeeks}-Week Shopping List`;
                 updateBudgetSummary();
                 loadUserGroceryState();
                 const toggleBtn = document.getElementById('aisleToggleBtn');
@@ -4061,7 +4075,7 @@
                                             <span class="shop-meta" style="font-size: 0.78rem;">${m.ingredients || 'No ingredients listed'}</span>
                                         </div>
                                         <button type="button" style="padding: 0.3rem 0.65rem; min-height: 32px; font-size: 0.8rem;"
-                                                onclick="moveOnHandMealToShoppingList(${m.recipe_id}, '${encodeURIComponent(m.name)}')">
+                                                onclick="moveOnHandMealToShoppingList(${m.recipe_id}, '${jsArg(m.name)}')">
                                             + Need to Buy
                                         </button>
                                     </div>
@@ -4175,7 +4189,13 @@
                 const status = getRecipePantryStatus({ on_hand: false, ingredients: ingText });
                 if (!status.missingItems || status.missingItems.length === 0) return;
 
-                for (const item of status.missingItems) {
+                const listed = new Set(customShoppingItems.filter(it => !it.checked).map(it => it.name.toLowerCase()));
+                const toAdd = status.missingItems.filter(item => !listed.has(item.toLowerCase()));
+                if (toAdd.length === 0) {
+                    showToast('Already on your Shopping List ✓');
+                    return;
+                }
+                for (const item of toAdd) {
                     await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -4184,7 +4204,7 @@
                 }
                 customShoppingItems = await (await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`)).json();
                 renderShoppingList();
-                showToast(`Added ${status.missingItems.length} missing item${status.missingItems.length === 1 ? '' : 's'} to Shopping List 🛒`);
+                showToast(`Added ${toAdd.length} missing item${toAdd.length === 1 ? '' : 's'} to Shopping List 🛒`);
             }
 
             function closeModal() {
@@ -4261,8 +4281,6 @@
                         category: document.getElementById('editCategory').value,
                         kid_friendly: document.getElementById('editKidFriendly').checked,
                         on_hand: document.getElementById('editOnHand').checked,
-                        prep_minutes: 0,
-                        cook_minutes: 0,
                         ingredients: document.getElementById('editIng').value,
                         notes: document.getElementById('editNotes').value,
                         instructions: document.getElementById('editInstructions').value
