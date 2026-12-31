@@ -1960,8 +1960,14 @@
                 const who = user;
                 if (!who) return false;
                 const res = await api('blocked/' + who.uid, 'GET');
-                if (!res.ok || !(await res.json()) || user !== who) return false;
+                const blocked = res.ok && await res.json();
+                if (!blocked || user !== who) return false;
                 signOutMessage = 'This account has been turned off. Ask the person who shared the app with you.';
+                if (blocked.deleted) {
+                    signOutMessage = 'This account has been deleted.';
+                    // Only the person's own device can erase their login. If it refuses, the next login tries again.
+                    await who.delete().catch(() => {});
+                }
                 await window.mealAccount.signOut();
                 return true;
             }
@@ -2206,7 +2212,7 @@
                 users: async function() {
                     const [members, blocked] = await Promise.all([adminCall('members', 'GET'), adminCall('blocked', 'GET')]);
                     const all = Object.assign({}, blocked || {}, members || {});
-                    return Object.entries(all).map(([uid, m]) => ({
+                    return Object.entries(all).filter(([uid, m]) => !m.deleted).map(([uid, m]) => ({
                         uid: uid, name: m.name || 'No name', email: m.email || '', joined: m.joined || 0,
                         household: members && members[uid] ? m.household || 'home' : null,
                         blocked: Boolean(blocked && blocked[uid]), me: uid === user.uid
@@ -2218,6 +2224,9 @@
                     if (person.household) await dropCode(person.household);
                 },
                 unblock: person => adminCall('blocked/' + person.uid, 'DELETE'),
+                // For someone already removed: forgets their name and email. They stay locked out,
+                // and their login is erased if they ever use it again.
+                erase: person => adminCall('blocked/' + person.uid, 'PUT', { deleted: true }),
                 remove: async function(person, everyone) {
                     await window.mealAdmin.block(person);
                     await adminCall('members/' + person.uid, 'DELETE');
@@ -3093,7 +3102,7 @@
                             <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
                                 ${p.email ? '<button type="button" data-do="reset">🔒 Reset Password</button>' : ''}
                                 ${p.me ? '' : `<button type="button" data-do="${p.blocked ? 'unblock' : 'block'}">${p.blocked ? 'Allow Again' : 'Block'}</button>`}
-                                ${p.me || !p.household ? '' : '<button type="button" class="danger" data-do="remove">Remove</button>'}
+                                ${p.me ? '' : `<button type="button" class="danger" data-do="${p.household ? 'remove' : 'erase'}">${p.household ? 'Remove' : 'Delete'}</button>`}
                             </div>
                         </div>`).join('')).join('');
                 box.querySelectorAll('[data-do]').forEach(btn => {
@@ -3115,7 +3124,8 @@
                     reset: `Email ${person.email} a link to choose a new password?`,
                     block: `Block ${person.name}? They can't open the app until you allow them again. Their plan is kept.`,
                     unblock: `Let ${person.name} use the app again?`,
-                    remove: `Remove ${person.name}? ${person.household === 'home' || others ? 'The plan they share is kept.' : 'Their meals, calendar, pantry and list are permanently deleted.'} This can't be undone.`
+                    remove: `Remove ${person.name}? ${person.household === 'home' || others ? 'The plan they share is kept.' : 'Their meals, calendar, pantry and list are permanently deleted.'} This can't be undone.`,
+                    erase: `Delete ${person.name} completely? They disappear from this list and can't be brought back. If they try to log in, their login is erased.`
                 }[what];
                 if (!confirm(ask)) return;
                 try {
@@ -3125,7 +3135,7 @@
                         await window.offlineApiFetch(`/api/people/${person.uid}`, { method: 'DELETE' });
                         await loadAll();
                     }
-                    showToast({ reset: 'Reset email sent ✓', block: 'Blocked ✓', unblock: 'Allowed again ✓', remove: 'Removed ✓' }[what]);
+                    showToast({ reset: 'Reset email sent ✓', block: 'Blocked ✓', unblock: 'Allowed again ✓', remove: 'Removed ✓', erase: 'Deleted ✓' }[what]);
                 } catch (err) {
                     alert(friendlyAuthError(err));
                 }
