@@ -1,4 +1,4 @@
-const CACHE_NAME = 'meal-planner-offline-v39';
+const CACHE_NAME = 'meal-planner-offline-v40';
 const ASSETS = ['./index.html', './manifest.json', './icon.svg'];
 
 const SDK = ['app', 'auth', 'database'].map((n) => `https://www.gstatic.com/firebasejs/12.7.0/firebase-${n}-compat.js`);

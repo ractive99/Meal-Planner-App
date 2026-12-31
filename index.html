@@ -320,16 +320,14 @@
                 gap: 0.45rem;
             }
             .meal-slot { display: flex; flex-direction: column; gap: 0.35rem; }
-            .slot-head { display: flex; align-items: center; justify-content: space-between; min-height: 26px; }
             .slot-name { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
             .slot-breakfast { color: var(--cat-breakfast-accent); }
             .slot-lunch { color: var(--cat-lunch-accent); }
             .slot-dinner { color: var(--cat-dinner-accent); }
             .slot-snack { color: var(--cat-snack-accent); }
-            .slot-more { min-height: 28px; min-width: 36px; padding: 0; font-size: 1rem; background: transparent; color: var(--muted); }
-            .slot-adds { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 0.35rem; }
-            .slot-adds button {
-                min-height: 34px;
+            .add-meal-btn {
+                width: 100%;
+                min-height: 36px;
                 padding: 0.2rem 0.3rem;
                 font-size: 0.74rem;
                 font-weight: 600;
@@ -338,7 +336,9 @@
                 border: 1px dashed var(--border);
                 border-radius: 8px;
             }
-            .slot-adds button:hover, .slot-more:hover { border-color: var(--accent); color: var(--text); }
+            .add-meal-btn:hover { border-color: var(--accent); color: var(--text); }
+            .slot-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+            .slot-choices button { min-height: 60px; font-size: 1rem; font-weight: 700; }
             .scheduled-who { font-size: 0.76rem; font-weight: 600; color: var(--accent); margin-top: 2px; }
             .who-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.55rem; }
 
@@ -1635,6 +1635,20 @@
         </div>
 
         <!-- Surprise Me Auto-Fill Modal -->
+        <!-- Which meal of the day to add -->
+        <div class="modal-backdrop" id="slotModal" onclick="if (event.target === this) closeSlotModal()">
+            <div class="modal" style="max-width: 380px;">
+                <div class="modal-header">
+                    <div>
+                        <h2>Which meal is it for?</h2>
+                        <div class="hint" id="slotModalDay" style="margin: 0;"></div>
+                    </div>
+                    <button type="button" onclick="closeSlotModal()" style="padding: 0.25rem 0.65rem;">✕</button>
+                </div>
+                <div class="slot-choices" id="slotChoices"></div>
+            </div>
+        </div>
+
         <div class="modal-backdrop" id="surpriseModal" onclick="closeSurpriseOnBackdrop(event)">
             <div class="modal">
                 <div class="modal-header">
@@ -3380,7 +3394,7 @@
                 const text = document.getElementById('targetBannerText');
                 const hint = document.getElementById('mealsHint');
                 if (selectedTargetDate) {
-                    text.textContent = `📅 Adding ${selectedTargetSlot ? CATEGORY_LABELS[selectedTargetSlot].toLowerCase() + ' ' : ''}to ${formatFriendlyDate(selectedTargetDate)} — tap any meal below`;
+                    text.textContent = `📅 Adding ${CATEGORY_LABELS[selectedTargetSlot].toLowerCase()} to ${formatFriendlyDate(selectedTargetDate)} — tap any meal below`;
                     banner.classList.add('active');
                     hint.textContent = 'Tap any pill below to immediately add it to your selected day.';
                     renderWhoPicker('target');
@@ -3390,7 +3404,18 @@
                 }
             }
 
-            function startAddForDay(iso, slot = '') {
+            function askMealTime(iso) {
+                document.getElementById('slotModalDay').textContent = formatFriendlyDate(iso);
+                document.getElementById('slotChoices').innerHTML = SLOTS.map(slot =>
+                    `<button type="button" class="slot-${slot}" onclick="closeSlotModal(); startAddForDay('${iso}', '${slot}')">${CATEGORY_LABELS[slot]}</button>`).join('');
+                document.getElementById('slotModal').classList.add('open');
+            }
+
+            function closeSlotModal() {
+                document.getElementById('slotModal').classList.remove('open');
+            }
+
+            function startAddForDay(iso, slot) {
                 selectedTargetDate = iso;
                 selectedTargetSlot = slot;
                 whoPicked.target = personFilter ? [personFilter] : [];
@@ -3855,7 +3880,7 @@
                                 <button class="clear-meal" title="Remove from day"
                                         onclick="event.stopPropagation(); removePlanItem(${item.plan_item_id})">✕</button>
                             </div>
-                            ${cat !== item.slot ? `<div class="scheduled-badge">${CATEGORY_LABELS[cat] || 'Meal'}</div>` : ''}
+                            ${!SLOTS.includes(cat) ? `<div class="scheduled-badge">${CATEGORY_LABELS[cat] || 'Meal'}</div>` : ''}
                             <div class="scheduled-title">${starPrefix}${item.name}</div>
                             ${item.who ? `<div class="scheduled-who">👤 ${escapeHTML(whoNames(item.who))}</div>` : ''}
                             ${item.notes ? `<div class="scheduled-notes">📝 ${item.notes}</div>` : ''}
@@ -3865,14 +3890,10 @@
                 const slotItems = slot => shown.filter(item => item.slot === slot);
                 const bodyHTML = SLOTS.filter(slot => slotItems(slot).length).map(slot => `
                     <div class="meal-slot">
-                        <div class="slot-head">
-                            <span class="slot-name slot-${slot}">${CATEGORY_LABELS[slot]}</span>
-                            <button type="button" class="slot-more" title="Add to ${CATEGORY_LABELS[slot].toLowerCase()}" onclick="startAddForDay('${iso}', '${slot}')">+</button>
-                        </div>
+                        <span class="slot-name slot-${slot}">${CATEGORY_LABELS[slot]}</span>
                         ${slotItems(slot).map(cardHTML).join('')}
                     </div>`).join('')
-                    + `<div class="slot-adds">${SLOTS.filter(slot => !slotItems(slot).length).map(slot =>
-                        `<button type="button" onclick="startAddForDay('${iso}', '${slot}')">+ ${CATEGORY_LABELS[slot]}</button>`).join('')}</div>`;
+                    + `<button type="button" class="add-meal-btn" onclick="askMealTime('${iso}')">+ Add meal</button>`;
 
                 return `
                     <div class="day-col ${isToday ? 'today' : ''}"
@@ -3880,7 +3901,7 @@
                          ondragover="handleDayDragOver(event)"
                          ondragleave="handleDayDragLeave(event)"
                          ondrop="handleDayDrop(event, '${iso}')">
-                        <div class="day-header" onclick="startAddForDay('${iso}')">
+                        <div class="day-header" onclick="askMealTime('${iso}')">
                             <div class="day-name">${dayNames[current.getDay()]}</div>
                             <div class="day-date">${monthNames[current.getMonth()]} ${current.getDate()}</div>
                             ${isToday ? '<div class="today-pill">TODAY</div>' : ''}
