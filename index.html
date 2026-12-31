@@ -1007,6 +1007,11 @@
                 border-radius: 12px;
                 background: var(--card);
             }
+            @media (max-width: 560px) {
+                .pantry-card { flex-wrap: wrap; gap: 0.5rem; }
+                .pantry-card > :first-child { flex: 1 1 100%; }
+                .pantry-card > :last-child { margin-left: auto; }
+            }
             .pantry-card.out-of-stock {
                 opacity: 0.58;
             }
@@ -1295,7 +1300,7 @@
                         <div>
                             <h2>🧊 Pantry &amp; Freezer Inventory</h2>
                             <div class="hint" style="margin-bottom: 0;">
-                                Track what you already have on hand. Quantities automatically subtract from your Shopping List!
+                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and one of each ingredient is used up when a planned meal's day ends.
                             </div>
                         </div>
                     </div>
@@ -1760,6 +1765,7 @@
                     ready = true;
                     if (changed || first) ui('onSharedDataChanged');
                     push();
+                    settleCookedMeals();
                     if (first && !loadDB().recipes.length) offerLegacyData();
                 }, () => {
                     // Not (or no longer) a member of this household.
@@ -1801,7 +1807,7 @@
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = 'meal-planner-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+                a.download = 'meal-planner-backup-' + formatISO(new Date()) + '.json';
                 document.body.appendChild(a);
                 a.click();
                 a.remove();
@@ -1828,6 +1834,72 @@
                 reader.readAsText(file);
             };
 
+            // ---------- Cooked meals ----------
+            // A meal still on the calendar when its day ends counts as cooked, so one of each of
+            // its ingredients leaves the pantry. plan.used records what was taken: it stops a
+            // second phone taking it again, and lets it be put back if the meal is removed.
+            const COOKED_FROM = '2026-12-30'; // earlier meals were cooked before this feature existed
+
+            function mealsToSettle(db) {
+                const today = formatISO(new Date());
+                return db.plan.filter(p => typeof p.used !== 'string' && p.plan_date >= COOKED_FROM && p.plan_date < today);
+            }
+
+            function useIngredients(db, meal) {
+                const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
+                const used = [];
+                ((recipe && recipe.ingredients) || '').split(',').forEach(raw => {
+                    const name = raw.trim().toLowerCase();
+                    const item = name && db.pantry.find(x => (x.name || '').trim().toLowerCase() === name && Number(x.quantity) > 0);
+                    if (!item) return;
+                    const amount = Math.min(1, Number(item.quantity));
+                    item.quantity = Number(item.quantity) - amount;
+                    used.push(`${item.id}:${amount}`);
+                });
+                if (recipe && recipe.on_hand) {
+                    recipe.on_hand = 0;
+                    used.push('onhand:1');
+                }
+                meal.used = used.join(',');
+            }
+
+            function returnIngredients(db, meal) {
+                (meal.used || '').split(',').filter(Boolean).forEach(entry => {
+                    const [id, amount] = entry.split(':');
+                    if (id === 'onhand') {
+                        const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
+                        if (recipe) recipe.on_hand = 1;
+                        return;
+                    }
+                    const item = db.pantry.find(x => Number(x.id) === Number(id));
+                    if (item) item.quantity = Number(item.quantity || 0) + Number(amount);
+                });
+                delete meal.used;
+            }
+
+            let settling = false;
+            async function settleCookedMeals() {
+                if (settling || !ready || !user || !mealsToSettle(loadDB()).length) return;
+                settling = true;
+                try {
+                    // Work from the server's latest copy: another phone may have done this already.
+                    const res = await api('households/home', 'GET');
+                    if (!res.ok) return;
+                    receive(await res.json());
+                    const db = loadDB();
+                    const meals = mealsToSettle(db);
+                    meals.forEach(meal => useIngredients(db, meal));
+                    if (meals.length) saveDB(db);
+                    ui('onSharedDataChanged');
+                    if (meals.some(meal => meal.used)) ui('showToast', 'Pantry updated for the meals you cooked ✓');
+                } catch (e) {
+                    // Offline: tried again on reconnecting.
+                } finally {
+                    settling = false;
+                }
+            }
+            window.settleCookedMeals = settleCookedMeals;
+
             // ---------- Shopping list ticks ----------
             function groceryRecord(key, extra) {
                 // Record ids can't contain . $ # [ ] /
@@ -1837,16 +1909,22 @@
 
             window.loadGroceryState = function(week) {
                 const db = loadDB();
+                // Each entry is [ingredient, planned meals it covers]. Older records have no
+                // meals listed and cover every meal (cleared ones only until their week ends).
+                const entry = r => [r.key, typeof r.plans === 'string' ? r.plans.split(',').map(Number) : null];
                 return {
-                    checked: db.grocery_checked.map(r => r.key),
-                    cleared: db.grocery_cleared.filter(r => r.week === week).map(r => r.key)
+                    checked: db.grocery_checked.map(entry),
+                    cleared: db.grocery_cleared.filter(r => typeof r.plans === 'string' || r.week === week).map(entry)
                 };
             };
 
             window.storeGroceryState = function(week, checked, cleared) {
                 const db = loadDB();
-                db.grocery_checked = checked.map(k => groceryRecord(k));
-                db.grocery_cleared = cleared.map(k => groceryRecord(k, { week: week }));
+                const planned = new Set(db.plan.map(p => Number(p.id)));
+                const record = (extra) => ([key, plans]) => groceryRecord(key, Object.assign({}, extra, plans ? { plans: plans.join(',') } : {}));
+                const current = ([, plans]) => !plans || plans.some(id => planned.has(id));
+                db.grocery_checked = checked.filter(current).map(record());
+                db.grocery_cleared = cleared.filter(current).map(record({ week: week }));
                 saveDB(db);
             };
 
@@ -1924,7 +2002,7 @@
                 auth = firebase.auth();
                 firebase.database().ref('.info/connected').on('value', s => {
                     connected = s.val() === true;
-                    if (connected) push();
+                    if (connected) { push(); settleCookedMeals(); }
                     ui('renderSyncStatus');
                 });
                 window.addEventListener('online', () => push());
@@ -2077,6 +2155,7 @@
                     const entry = db.plan.find(function(p) { return Number(p.id) === pid; });
                     if (entry && (body.plan_date || body.date)) {
                         entry.plan_date = body.plan_date || body.date;
+                        if (entry.plan_date >= formatISO(new Date())) returnIngredients(db, entry);
                         saveDB(db);
                     }
                     return jsonResp({ status: 'moved' }, 200);
@@ -2090,6 +2169,7 @@
                     if (!entry) return jsonResp({ detail: 'Not found' }, 404);
                     let takeoutName = '';
                     {
+                        returnIngredients(db, entry);
                         const original = db.recipes.find(function(r) { return Number(r.id) === Number(entry.recipe_id); });
                         if (original && original.category !== 'eating_out') original.on_hand = 1;
                         const uid = Number(entry.user_id || qUserId);
@@ -2128,6 +2208,8 @@
                 const mPlanDel = path.match(/^\/api\/plan\/item\/(\d+)$/);
                 if (mPlanDel && method === 'DELETE') {
                     const pid = Number(mPlanDel[1]);
+                    const removed = db.plan.find(function(p) { return Number(p.id) === pid; });
+                    if (removed) returnIngredients(db, removed);
                     db.plan = db.plan.filter(function(p) { return Number(p.id) !== pid; });
                     saveDB(db);
                     return jsonResp({ status: 'removed' }, 200);
@@ -2426,13 +2508,14 @@
                 return `${y}-${m}-${d}`;
             }
 
-            let checkedGroceries = new Set();
-            let clearedGroceries = new Set();
+            // Ingredient -> ids of the planned meals it was ticked/cleared for (null = all of them).
+            let checkedGroceries = new Map();
+            let clearedGroceries = new Map();
 
             function loadUserGroceryState() {
                 const saved = window.loadGroceryState(getCurrentWeekWindowKey());
-                checkedGroceries = new Set(saved.checked);
-                clearedGroceries = new Set(saved.cleared);
+                checkedGroceries = new Map(saved.checked);
+                clearedGroceries = new Map(saved.cleared);
             }
 
             function saveGroceryState() {
@@ -2846,7 +2929,9 @@
                     const label = `${dayNames[current.getDay()]}, ${monthNames[current.getMonth()]} ${current.getDate()}${isToday ? ' (TODAY)' : ''} — ${weekTag}`;
                     optionsHTML += `<option value="${iso}" ${isToday ? 'selected' : ''}>${label}</option>`;
                 }
+                const chosen = select.value;
                 select.innerHTML = optionsHTML;
+                if ([...select.options].some(o => o.value === chosen)) select.value = chosen;
             }
 
             function setFilter(cat, btn) {
@@ -3136,6 +3221,29 @@
                 const startY = touch.clientY;
                 let isDragging = false;
                 let holdTimer = null;
+                let scrollTimer = null;
+                let lastX = startX;
+                let lastY = startY;
+
+                const highlightDay = () => {
+                    const elemBelow = document.elementFromPoint(lastX, lastY);
+                    const dayCol = elemBelow ? elemBelow.closest('.day-col') : null;
+                    if (touchHoveredCol && touchHoveredCol !== dayCol) {
+                        touchHoveredCol.classList.remove('drag-over');
+                    }
+                    touchHoveredCol = dayCol;
+                    if (touchHoveredCol) {
+                        touchHoveredCol.classList.add('drag-over');
+                    }
+                };
+
+                // Holding a meal near the top or bottom of the screen scrolls to other days.
+                const scrollNearEdge = () => {
+                    const step = lastY < 90 ? -9 : (lastY > window.innerHeight - 130 ? 9 : 0);
+                    if (!step) return;
+                    window.scrollBy(0, step);
+                    highlightDay();
+                };
 
                 const startDragMode = (clientX, clientY) => {
                     isDragging = true;
@@ -3156,6 +3264,7 @@
                     touchDragClone.style.left = `${clientX - card.offsetWidth / 2}px`;
                     touchDragClone.style.top = `${clientY - 28}px`;
                     document.body.appendChild(touchDragClone);
+                    scrollTimer = setInterval(scrollNearEdge, 16);
                 };
 
                 // Require a 350ms press-and-hold before entering drag mode so normal scrolling works smoothly
@@ -3182,15 +3291,9 @@
                     touchDragClone.style.left = `${t.clientX - card.offsetWidth / 2}px`;
                     touchDragClone.style.top = `${t.clientY - 28}px`;
 
-                    const elemBelow = document.elementFromPoint(t.clientX, t.clientY);
-                    const dayCol = elemBelow ? elemBelow.closest('.day-col') : null;
-                    if (touchHoveredCol && touchHoveredCol !== dayCol) {
-                        touchHoveredCol.classList.remove('drag-over');
-                    }
-                    touchHoveredCol = dayCol;
-                    if (touchHoveredCol) {
-                        touchHoveredCol.classList.add('drag-over');
-                    }
+                    lastX = t.clientX;
+                    lastY = t.clientY;
+                    highlightDay();
                 };
 
                 const onTouchEnd = async () => {
@@ -3198,6 +3301,7 @@
                         clearTimeout(holdTimer);
                         holdTimer = null;
                     }
+                    clearInterval(scrollTimer);
                     document.removeEventListener('touchmove', onTouchMove);
                     document.removeEventListener('touchend', onTouchEnd);
                     document.removeEventListener('touchcancel', onTouchEnd);
@@ -3295,8 +3399,21 @@
                 }
             }
 
+            let shownDay = null;
+
+            // Phones keep the app open for days, so move "today" along when it's looked at again.
+            function refreshIfNewDay() {
+                if (!document.hidden && shownDay && shownDay !== formatISO(new Date())) {
+                    loadAll();
+                    window.settleCookedMeals();
+                }
+            }
+            document.addEventListener('visibilitychange', refreshIfNewDay);
+            setInterval(refreshIfNewDay, 60000);
+
             function renderCalendar() {
                 syncViewSwitcherUI();
+                shownDay = formatISO(new Date());
                 const startDate = getCurrentSunday(new Date());
                 const todayISO = formatISO(new Date());
                 const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -3347,7 +3464,7 @@
 
                 const byRecipe = {};
                 allPlanItems.forEach(item => {
-                    if (!windowISOs.has(item.plan_date)) return;
+                    if (!windowISOs.has(item.plan_date) || item.plan_date < formatISO(new Date())) return;
                     if (!isPlanItemOnHand(item)) return;
                     const rid = Number(item.recipe_id);
                     if (!byRecipe[rid]) {
@@ -3426,7 +3543,22 @@
                 return covered.sort((a, b) => a.label.localeCompare(b.label));
             }
 
+            function coversMeal(groceries, key, planItemId) {
+                if (!groceries.has(key)) return false;
+                const plans = groceries.get(key);
+                return !plans || plans.includes(planItemId);
+            }
+
+            function clearGroceries(items) {
+                items.filter(it => !it.isCustom).forEach(it => {
+                    clearedGroceries.set(it.key, it.plans);
+                    checkedGroceries.delete(it.key);
+                });
+                saveGroceryState();
+            }
+
             function getWindowIngredients() {
+                const todayISO = formatISO(new Date());
                 const startDate = getCurrentSunday(new Date());
                 const windowISOs = new Set();
                 for (let i = 0; i < calendarWeeks * 7; i++) {
@@ -3437,7 +3569,7 @@
 
                 const grouped = {};
                 allPlanItems.forEach(item => {
-                    if (!windowISOs.has(item.plan_date)) return;
+                    if (!windowISOs.has(item.plan_date) || item.plan_date < todayISO) return;
                     if (isPlanItemOnHand(item)) return;
                     const rawList = (item.ingredients || '').split(',');
                     rawList.forEach(rawIng => {
@@ -3449,10 +3581,12 @@
                                 key,
                                 label: clean,
                                 count: 0,
+                                plans: [],
                                 sources: []
                             };
                         }
                         grouped[key].count += 1;
+                        grouped[key].plans.push(item.plan_item_id);
                         const tag = `${item.name} (${formatFriendlyDate(item.plan_date)})`;
                         if (!grouped[key].sources.includes(tag)) {
                             grouped[key].sources.push(tag);
@@ -3465,14 +3599,14 @@
                 const adjusted = [];
                 Object.values(grouped).forEach(it => {
                     const stock = pantryMap[it.key];
-                    if (stock && stock.quantity > 0) {
-                        const remaining = it.count - stock.quantity;
-                        if (remaining <= 0) {
-                            return; // Fully covered by pantry/freezer!
-                        }
-                        it.sources.unshift(`Need ${it.count} • ${stock.quantity} in ${stock.locations.join('/')}`);
-                        it.count = remaining;
-                    }
+                    const stocked = stock ? stock.quantity : 0;
+                    const cleared = clearedGroceries.has(it.key)
+                        ? it.plans.filter(id => coversMeal(clearedGroceries, it.key, id)).length : 0;
+                    // Items moved to the pantry are both cleared and in stock, so don't count them twice.
+                    const remaining = it.count - Math.max(stocked, cleared);
+                    if (remaining <= 0) return;
+                    if (stocked > 0) it.sources.unshift(`Need ${it.count} • ${stocked} in ${stock.locations.join('/')}`);
+                    it.count = remaining;
                     adjusted.push(it);
                 });
 
@@ -3643,13 +3777,15 @@
             }
 
             function getCombinedShoppingItems() {
-                const mealItems = getWindowIngredients().filter(it => !clearedGroceries.has(it.key)).map(it => ({
+                const mealItems = getWindowIngredients().map(it => ({
                     isCustom: false,
                     key: it.key,
                     label: it.label,
                     count: it.count,
                     meta: it.sources.join(', '),
-                    checked: checkedGroceries.has(it.key)
+                    plans: it.plans,
+                    // A meal added after ticking needs its own, so the item comes back unticked.
+                    checked: it.plans.every(id => coversMeal(checkedGroceries, it.key, id) || coversMeal(clearedGroceries, it.key, id))
                 }));
 
                 const manualItems = customShoppingItems.map(it => ({
@@ -3707,10 +3843,12 @@
             }
 
             function toggleGroceryCheck(key) {
-                if (checkedGroceries.has(key)) {
+                const item = getCombinedShoppingItems().find(it => !it.isCustom && it.key === key);
+                if (!item) return;
+                if (item.checked) {
                     checkedGroceries.delete(key);
                 } else {
-                    checkedGroceries.add(key);
+                    checkedGroceries.set(key, item.plans);
                 }
                 saveGroceryState();
                 renderShoppingList();
@@ -3727,14 +3865,13 @@
             }
 
             async function removeCheckedItems() {
-                const checkedCount = getCombinedShoppingItems().filter(it => it.checked).length;
+                const checkedItems = getCombinedShoppingItems().filter(it => it.checked);
+                const checkedCount = checkedItems.length;
                 if (checkedCount === 0) {
                     showToast("No checked items to clear");
                     return;
                 }
-                checkedGroceries.forEach(key => clearedGroceries.add(key));
-                checkedGroceries.clear();
-                saveGroceryState();
+                clearGroceries(checkedItems);
 
                 await window.offlineApiFetch(`/api/shopping/custom/clear-checked?user_id=${currentUserId}`, { method: 'POST' });
                 customShoppingItems = await (await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`)).json();
@@ -3787,9 +3924,7 @@
                 }
 
                 // Clear the checked items from the shopping list
-                checkedGroceries.forEach(key => clearedGroceries.add(key));
-                checkedGroceries.clear();
-                saveGroceryState();
+                clearGroceries(checkedItems);
 
                 await window.offlineApiFetch(`/api/shopping/custom/clear-checked?user_id=${currentUserId}`, { method: 'POST' });
                 await loadAll();
@@ -4121,9 +4256,7 @@
                 document.getElementById('editIng').value = recipe.ingredients || '';
                 document.getElementById('editNotes').value = recipe.notes || '';
                 document.getElementById('editInstructions').value = recipe.instructions || '';
-                if (preselectDate) {
-                    document.getElementById('quickScheduleDate').value = preselectDate;
-                }
+                document.getElementById('quickScheduleDate').value = preselectDate || formatISO(new Date());
                 renderModalPantryStatus();
                 document.getElementById('editModal').classList.add('open');
             }
