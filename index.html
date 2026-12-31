@@ -19,10 +19,10 @@
                 --border: #2f3542;
                 --danger: #ef5350;
 
-                --cat-meal-bg: #1b4332;
-                --cat-meal-border: #2d6a4f;
-                --cat-meal-accent: #52b788;
-                --cat-meal-text: #d8f3dc;
+                --cat-dinner-bg: #1b4332;
+                --cat-dinner-border: #2d6a4f;
+                --cat-dinner-accent: #52b788;
+                --cat-dinner-text: #d8f3dc;
 
                 --cat-family-bg: #16324f;
                 --cat-family-border: #2a6f97;
@@ -38,6 +38,21 @@
                 --cat-side-border: #6b46c1;
                 --cat-side-accent: #b794f4;
                 --cat-side-text: #e9d8fd;
+
+                --cat-breakfast-bg: #453a0b;
+                --cat-breakfast-border: #8a7414;
+                --cat-breakfast-accent: #facc15;
+                --cat-breakfast-text: #fef3c7;
+
+                --cat-lunch-bg: #4c1626;
+                --cat-lunch-border: #9f2d4d;
+                --cat-lunch-accent: #fb7185;
+                --cat-lunch-text: #ffe4e6;
+
+                --cat-snack-bg: #3a2a20;
+                --cat-snack-border: #7a5640;
+                --cat-snack-accent: #c79a7b;
+                --cat-snack-text: #f3e4d9;
             }
 
             html[data-theme="light"] {
@@ -54,10 +69,10 @@
                 --border: #d1d5db;
                 --danger: #dc2626;
 
-                --cat-meal-bg: #dcfce7;
-                --cat-meal-border: #86efac;
-                --cat-meal-accent: #16a34a;
-                --cat-meal-text: #14532d;
+                --cat-dinner-bg: #dcfce7;
+                --cat-dinner-border: #86efac;
+                --cat-dinner-accent: #16a34a;
+                --cat-dinner-text: #14532d;
 
                 --cat-family-bg: #dbeafe;
                 --cat-family-border: #93c5fd;
@@ -73,6 +88,21 @@
                 --cat-side-border: #d8b4fe;
                 --cat-side-accent: #9333ea;
                 --cat-side-text: #581c87;
+
+                --cat-breakfast-bg: #fef9c3;
+                --cat-breakfast-border: #fde047;
+                --cat-breakfast-accent: #a16207;
+                --cat-breakfast-text: #713f12;
+
+                --cat-lunch-bg: #ffe4e6;
+                --cat-lunch-border: #fda4af;
+                --cat-lunch-accent: #e11d48;
+                --cat-lunch-text: #881337;
+
+                --cat-snack-bg: #f0e6df;
+                --cat-snack-border: #d0b09b;
+                --cat-snack-accent: #8b5e3c;
+                --cat-snack-text: #4e3321;
             }
 
             * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -160,9 +190,9 @@
             button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
             button.primary:hover { filter: brightness(1.08); }
             button.surprise-btn {
-                background: var(--cat-meal-bg);
-                border-color: var(--cat-meal-border);
-                color: var(--cat-meal-text);
+                background: var(--cat-dinner-bg);
+                border-color: var(--cat-dinner-border);
+                color: var(--cat-dinner-text);
             }
             button.surprise-btn:hover { filter: brightness(1.08); }
             button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
@@ -324,7 +354,7 @@
             .scheduled-card {
                 background: var(--card);
                 border: 1px solid var(--border);
-                border-left: 4px solid var(--cat-meal-accent);
+                border-left: 4px solid var(--cat-dinner-accent);
                 border-radius: 8px;
                 padding: 0.6rem 0.65rem;
                 cursor: grab;
@@ -344,10 +374,13 @@
                 outline: 2px dashed var(--accent);
             }
             .scheduled-card:hover { background: var(--card-hover); }
-            .scheduled-card.cat-meal { border-left-color: var(--cat-meal-accent); }
+            .scheduled-card.cat-dinner { border-left-color: var(--cat-dinner-accent); }
             .scheduled-card.cat-family { border-left-color: var(--cat-family-accent); }
             .scheduled-card.cat-eating_out { border-left-color: var(--cat-out-accent); }
             .scheduled-card.cat-side { border-left-color: var(--cat-side-accent); }
+            .scheduled-card.cat-breakfast { border-left-color: var(--cat-breakfast-accent); }
+            .scheduled-card.cat-lunch { border-left-color: var(--cat-lunch-accent); }
+            .scheduled-card.cat-snack { border-left-color: var(--cat-snack-accent); }
 
             .scheduled-badge {
                 display: inline-block;
@@ -357,10 +390,13 @@
                 letter-spacing: 0.03em;
                 margin-bottom: 2px;
             }
-            .cat-meal .scheduled-badge { color: var(--cat-meal-accent); }
+            .cat-dinner .scheduled-badge { color: var(--cat-dinner-accent); }
             .cat-family .scheduled-badge { color: var(--cat-family-accent); }
             .cat-eating_out .scheduled-badge { color: var(--cat-out-accent); }
             .cat-side .scheduled-badge { color: var(--cat-side-accent); }
+            .cat-breakfast .scheduled-badge { color: var(--cat-breakfast-accent); }
+            .cat-lunch .scheduled-badge { color: var(--cat-lunch-accent); }
+            .cat-snack .scheduled-badge { color: var(--cat-snack-accent); }
 
             .scheduled-stats { font-size: 0.74rem; color: var(--muted); line-height: 1.35; }
             .scheduled-notes {
@@ -423,9 +459,9 @@
                 align-items: center;
                 justify-content: space-between;
                 gap: 0.75rem;
-                background: var(--cat-meal-bg);
-                border: 1px solid var(--cat-meal-border);
-                color: var(--cat-meal-text);
+                background: var(--cat-dinner-bg);
+                border: 1px solid var(--cat-dinner-border);
+                color: var(--cat-dinner-text);
                 padding: 0.7rem 0.95rem;
                 border-radius: 10px;
                 margin-bottom: 0.9rem;
@@ -540,14 +576,20 @@
             .kid-star { font-size: 0.88rem; line-height: 1; }
             .pill-age { font-size: 0.76rem; opacity: 0.82; font-weight: 500; }
 
-            .meal-pill.cat-meal { background: var(--cat-meal-bg); border: 1px solid var(--cat-meal-border); color: var(--cat-meal-text); }
-            .meal-pill.cat-meal .pill-dot { background: var(--cat-meal-accent); }
+            .meal-pill.cat-dinner { background: var(--cat-dinner-bg); border: 1px solid var(--cat-dinner-border); color: var(--cat-dinner-text); }
+            .meal-pill.cat-dinner .pill-dot { background: var(--cat-dinner-accent); }
             .meal-pill.cat-family { background: var(--cat-family-bg); border: 1px solid var(--cat-family-border); color: var(--cat-family-text); }
             .meal-pill.cat-family .pill-dot { background: var(--cat-family-accent); }
             .meal-pill.cat-eating_out { background: var(--cat-out-bg); border: 1px solid var(--cat-out-border); color: var(--cat-out-text); }
             .meal-pill.cat-eating_out .pill-dot { background: var(--cat-out-accent); }
             .meal-pill.cat-side { background: var(--cat-side-bg); border: 1px solid var(--cat-side-border); color: var(--cat-side-text); }
             .meal-pill.cat-side .pill-dot { background: var(--cat-side-accent); }
+            .meal-pill.cat-breakfast { background: var(--cat-breakfast-bg); border: 1px solid var(--cat-breakfast-border); color: var(--cat-breakfast-text); }
+            .meal-pill.cat-breakfast .pill-dot { background: var(--cat-breakfast-accent); }
+            .meal-pill.cat-lunch { background: var(--cat-lunch-bg); border: 1px solid var(--cat-lunch-border); color: var(--cat-lunch-text); }
+            .meal-pill.cat-lunch .pill-dot { background: var(--cat-lunch-accent); }
+            .meal-pill.cat-snack { background: var(--cat-snack-bg); border: 1px solid var(--cat-snack-border); color: var(--cat-snack-text); }
+            .meal-pill.cat-snack .pill-dot { background: var(--cat-snack-accent); }
 
             /* Shopping List Tab */
             .shopping-header {
@@ -1226,10 +1268,13 @@
                             <button class="filter-btn active" onclick="setFilter('all', this)">All</button>
                             <button class="filter-btn" onclick="setFilter('can_make', this)">🧊 Can Make Now</button>
                             <button class="filter-btn" onclick="setFilter('kid', this)">⭐ Kid-Approved</button>
-                            <button class="filter-btn" onclick="setFilter('meal', this)">🟢 Meals</button>
+                            <button class="filter-btn" onclick="setFilter('breakfast', this)">🟡 Breakfast</button>
+                            <button class="filter-btn" onclick="setFilter('lunch', this)">🔴 Lunch</button>
+                            <button class="filter-btn" onclick="setFilter('dinner', this)">🟢 Dinner</button>
                             <button class="filter-btn" onclick="setFilter('family', this)">🔵 Family</button>
                             <button class="filter-btn" onclick="setFilter('eating_out', this)">🟠 Eating Out</button>
                             <button class="filter-btn" onclick="setFilter('side', this)">🟣 Sides</button>
+                            <button class="filter-btn" onclick="setFilter('snack', this)">🟤 Snacks</button>
                             <button class="filter-btn" onclick="setFilter('stale', this)">🕒 30+ Days Ago</button>
                         </div>
                     </div>
@@ -1253,15 +1298,18 @@
                 <!-- Add a Meal Box at the Bottom of Meals Page -->
                 <div class="panel-box">
                     <h2>➕ Add New Item</h2>
-                    <div class="hint">Create a color-coded meal, family dinner, eating out option, or side dish.</div>
+                    <div class="hint">Add a breakfast, lunch, dinner, side, snack, family meal or eating out option.</div>
                     <form class="form-group" onsubmit="addRecipe(event)">
                         <div>
                             <label>Category / Color *</label>
                             <select id="rCategory">
-                                <option value="meal">🟢 Meal (Home Cooked)</option>
+                                <option value="breakfast">🟡 Breakfast</option>
+                                <option value="lunch">🔴 Lunch</option>
+                                <option value="dinner" selected>🟢 Dinner</option>
                                 <option value="family">🔵 Eating with Family</option>
                                 <option value="eating_out">🟠 Eating Out / Takeout</option>
                                 <option value="side">🟣 Side Dish</option>
+                                <option value="snack">🟤 Snack</option>
                             </select>
                         </div>
                         <div>
@@ -1472,10 +1520,13 @@
                     <div>
                         <label>Category / Color *</label>
                         <select id="editCategory">
-                            <option value="meal">🟢 Meal (Home Cooked)</option>
+                            <option value="breakfast">🟡 Breakfast</option>
+                            <option value="lunch">🔴 Lunch</option>
+                            <option value="dinner">🟢 Dinner</option>
                             <option value="family">🔵 Eating with Family</option>
                             <option value="eating_out">🟠 Eating Out / Takeout</option>
                             <option value="side">🟣 Side Dish</option>
+                            <option value="snack">🟤 Snack</option>
                         </select>
                     </div>
                     <div>
@@ -1556,7 +1607,7 @@
                     <button onclick="closeSurpriseModal()" style="padding: 0.25rem 0.65rem;">✕</button>
                 </div>
                 <div class="hint">
-                    Automatically fills only your <strong>empty</strong> days with dinners you haven't made recently—existing days stay untouched.
+                    Automatically fills only days <strong>without a dinner</strong> with ones you haven't made recently. Anything already planned stays.
                 </div>
                 <div class="form-group">
                     <div>
@@ -2040,14 +2091,15 @@
 
                 // --- RECIPES ---
                 if (path === '/api/recipes' && method === 'GET') {
-                    return jsonResp(db.recipes.filter(function(r) { return Number(r.user_id) === qUserId; }), 200);
+                    return jsonResp(db.recipes.filter(function(r) { return Number(r.user_id) === qUserId; })
+                        .map(function(r) { return Object.assign({}, r, { category: categoryOf(r) }); }), 200);
                 }
                 if (path === '/api/recipes' && method === 'POST') {
                     const newR = {
                         id: newId(),
                         user_id: qUserId,
                         name: (body.name || body.title || 'Untitled Meal').trim(),
-                        category: body.category || 'meal',
+                        category: categoryOf(body),
                         prep_minutes: Number(body.prep_minutes || 0),
                         cook_minutes: Number(body.cook_minutes || 0),
                         calories: Number(body.calories || 0),
@@ -2109,7 +2161,7 @@
                     }).map(function(p) {
                         const r = db.recipes.find(function(x) { return Number(x.id) === Number(p.recipe_id); }) || {};
                         const resolvedName = p.custom_label || r.name || r.title || p.name || p.recipe_name || p.title || 'Meal';
-                        const resolvedCat = r.category || p.category || (p.custom_label ? 'eating_out' : 'meal');
+                        const resolvedCat = categoryOf({ category: r.category || p.category || (p.custom_label ? 'eating_out' : '') });
                         const d = p.plan_date || p.date || '';
                         const pid = Number(p.id);
                         return Object.assign({}, r, {
@@ -2143,7 +2195,7 @@
                         user_id: uid,
                         plan_date: d,
                         recipe_id: Number(body.recipe_id || 0),
-                        category: body.category || r.category || 'meal',
+                        category: categoryOf({ category: body.category || r.category }),
                         custom_label: body.custom_label || '',
                         name: resolvedName,
                         recipe_name: resolvedName
@@ -2237,13 +2289,17 @@
                     for (let i = 0; i < 14; i++) windowDates.push(isoLocal(new Date(winStart.getFullYear(), winStart.getMonth(), winStart.getDate() + i)));
                     const planned = db.plan.filter(function(p) { return windowDates.includes(p.plan_date); });
                     const emptyDates = windowDates.slice(days[0], days[1]).filter(function(d) {
-                        return d >= isoLocal(now) && !planned.some(function(p) { return p.plan_date === d; });
+                        // A breakfast, lunch or snack doesn't stop the day needing a dinner.
+                        return d >= isoLocal(now) && !planned.some(function(p) {
+                            const r = db.recipes.find(function(x) { return Number(x.id) === Number(p.recipe_id); });
+                            return p.plan_date === d && !['breakfast', 'lunch', 'snack'].includes(categoryOf(r || p));
+                        });
                     });
                     if (!emptyDates.length) return jsonResp({ filled_count: 0 }, 200);
 
                     const candidates = db.recipes.filter(function(r) {
-                        const cat = r.category || 'meal';
-                        return (cat === 'meal' || (body.include_family && cat === 'family')) && (!body.kid_friendly_only || r.kid_friendly);
+                        const cat = categoryOf(r);
+                        return (cat === 'dinner' || (body.include_family && cat === 'family')) && (!body.kid_friendly_only || r.kid_friendly);
                     });
                     if (!candidates.length) return jsonResp({ detail: 'No meals match those choices.' }, 400);
 
@@ -2268,7 +2324,7 @@
                             user_id: uid,
                             plan_date: d,
                             recipe_id: pick.id,
-                            category: pick.category || 'meal',
+                            category: categoryOf(pick),
                             custom_label: '',
                             name: pick.name,
                             recipe_name: pick.name
@@ -2664,11 +2720,23 @@
                 loadAll();
             }
 
+            // Meals saved before breakfast, lunch and dinner existed are stored as "meal".
+            function categoryOf(record) {
+                const cat = record && record.category;
+                return !cat || cat === 'meal' ? 'dinner' : cat;
+            }
+
+            // The order of a day's meals on the calendar.
+            const CATEGORY_ORDER = { breakfast: 0, lunch: 1, dinner: 2, family: 2, eating_out: 2, side: 3, snack: 4 };
+
             const CATEGORY_LABELS = {
-                meal: 'Meal',
+                breakfast: 'Breakfast',
+                lunch: 'Lunch',
+                dinner: 'Dinner',
                 family: 'With Family',
                 eating_out: 'Eating Out',
-                side: 'Side'
+                side: 'Side',
+                snack: 'Snack'
             };
 
             const TAB_TITLES = {
@@ -2808,6 +2876,8 @@
                     }
                     planMap[item.plan_date].push(item);
                 });
+                Object.values(planMap).forEach(items => items.sort((a, b) =>
+                    (CATEGORY_ORDER[a.category] ?? 2) - (CATEGORY_ORDER[b.category] ?? 2)));
                 renderPills();
                 renderCalendar();
                 renderPantryList();
@@ -2825,9 +2895,9 @@
                 const todayISO = formatISO(new Date());
                 const pastOrToday = allPlanItems.filter(item => item.plan_date <= todayISO);
 
-                // Count dinners (exclude side dishes from main meal counts)
-                const mainEntries = pastOrToday.filter(item => (item.category || 'meal') !== 'side');
-                const homeCookedCount = mainEntries.filter(item => ['meal', 'family'].includes(item.category || 'meal')).length;
+                // Sides and snacks don't count as meals
+                const mainEntries = pastOrToday.filter(item => !['side', 'snack'].includes(item.category));
+                const homeCookedCount = mainEntries.filter(item => item.category !== 'eating_out').length;
                 const eatingOutCount = mainEntries.filter(item => item.category === 'eating_out').length;
 
                 summaryGrid.innerHTML = `
@@ -2848,12 +2918,12 @@
                 // Aggregate counts per recipe across all scheduled dates
                 const countsByRecipe = {};
                 allPlanItems.forEach(item => {
-                    if ((item.category || 'meal') === 'side') return;
+                    if (['side', 'snack'].includes(item.category)) return;
                     if (!countsByRecipe[item.id]) {
                         countsByRecipe[item.id] = {
                             id: item.id,
                             name: item.name,
-                            category: item.category || 'meal',
+                            category: item.category,
                             kid_friendly: item.kid_friendly,
                             count: 0,
                             lastDate: item.plan_date
@@ -2899,7 +2969,7 @@
                     histContainer.innerHTML = '<div class="hint">No past meals logged yet for this profile.</div>';
                 } else {
                     histContainer.innerHTML = recentItems.map(item => {
-                        const cat = item.category || 'meal';
+                        const cat = item.category;
                         return `
                             <div class="history-row">
                                 <div>
@@ -3011,7 +3081,7 @@
 
                 section.style.display = 'block';
                 container.innerHTML = onHandRecipes.map(r => {
-                    const cat = r.category || 'meal';
+                    const cat = r.category;
                     const starHTML = r.kid_friendly ? '<span class="kid-star" title="Kid-Approved">⭐</span>' : '';
                     return `
                         <div class="meal-pill cat-${cat} on-hand-pill-wrap" onclick="handlePillClick(${r.id})">
@@ -3102,7 +3172,7 @@
                         return !latest || latest <= cutoffISO;
                     });
                 } else if (currentFilter !== 'all') {
-                    filtered = filtered.filter(r => (r.category || 'meal') === currentFilter);
+                    filtered = filtered.filter(r => r.category === currentFilter);
                 }
 
                 if (query) {
@@ -3131,7 +3201,7 @@
                     return;
                 }
                 container.innerHTML = filtered.map(r => {
-                    const cat = r.category || 'meal';
+                    const cat = r.category;
                     const ageLabel = getLastUsedLabel(r.id);
                     const starHTML = r.kid_friendly ? '<span class="kid-star" title="Kid-Approved">⭐</span>' : '';
                     const st = getRecipePantryStatus(r);
@@ -3336,7 +3406,7 @@
                 let bodyHTML = `<div class="empty-slot" onclick="startAddForDay('${iso}')">+ Tap to add meal</div>`;
                 if (dayItems.length > 0) {
                     bodyHTML = dayItems.map(item => {
-                        const cat = item.category || 'meal';
+                        const cat = item.category;
                         const starPrefix = item.kid_friendly ? '⭐ ' : '';
                         return `
                             <div class="scheduled-card cat-${cat}"
@@ -3356,7 +3426,7 @@
                                 ${item.notes ? `<div class="scheduled-notes">📝 ${item.notes}</div>` : ''}
                             </div>
                         `;
-                    }).join('') + `<div class="drop-more-hint" onclick="startAddForDay('${iso}')">+ Add side or meal</div>`;
+                    }).join('') + `<div class="drop-more-hint" onclick="startAddForDay('${iso}')">+ Add another</div>`;
                 }
 
                 return `
@@ -4275,7 +4345,7 @@
                 if (!recipe) return;
                 document.getElementById('modalTitle').textContent = recipe.name;
                 document.getElementById('editId').value = recipe.id;
-                document.getElementById('editCategory').value = recipe.category || 'meal';
+                document.getElementById('editCategory').value = recipe.category;
                 document.getElementById('editName').value = recipe.name;
                 document.getElementById('editKidFriendly').checked = Boolean(recipe.kid_friendly);
                 document.getElementById('editOnHand').checked = Boolean(recipe.on_hand);
@@ -4504,7 +4574,7 @@
                 const star = recipe.kid_friendly ? '⭐ ' : '';
                 document.getElementById('rcTitle').textContent = `${star}${recipe.name}`;
 
-                const catLabel = CATEGORY_LABELS[recipe.category || 'meal'] || 'Meal';
+                const catLabel = CATEGORY_LABELS[recipe.category] || 'Meal';
                 let metaHTML = `<span class="recipe-chip">${catLabel}</span>`;
                 if (recipe.kid_friendly) {
                     metaHTML += `<span class="recipe-chip">⭐ Kid-Approved</span>`;
