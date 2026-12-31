@@ -539,6 +539,15 @@
                 color: var(--text);
             }
 
+            .pill-group { flex-basis: 100%; margin-top: 0.7rem; font-size: 0.8rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
+            .pill-group:first-child { margin-top: 0; }
+            .pill-group.cat-breakfast { color: var(--cat-breakfast-accent); }
+            .pill-group.cat-lunch { color: var(--cat-lunch-accent); }
+            .pill-group.cat-dinner { color: var(--cat-dinner-accent); }
+            .pill-group.cat-family { color: var(--cat-family-accent); }
+            .pill-group.cat-eating_out { color: var(--cat-out-accent); }
+            .pill-group.cat-side { color: var(--cat-side-accent); }
+            .pill-group.cat-snack { color: var(--cat-snack-accent); }
             .pill-container {
                 display: flex;
                 flex-wrap: wrap;
@@ -3698,7 +3707,7 @@
                         : '<div class="hint">No matching meals found.</div>';
                     return;
                 }
-                container.innerHTML = filtered.map(r => {
+                const pillHTML = r => {
                     const cat = r.category;
                     const ageLabel = getLastUsedLabel(r.id);
                     const starHTML = r.kid_friendly ? '<span class="kid-star" title="Kid-Approved">⭐</span>' : '';
@@ -3718,7 +3727,20 @@
                             <span class="pill-age">${ageLabel}</span>
                         </div>
                     `;
-                }).join('');
+                };
+
+                // "All" is split into categories, in the same order as the filter buttons.
+                if (currentFilter === 'all' && sortMode === 'alpha') {
+                    const groupOf = r => CATEGORY_LABELS[r.category] ? r.category : 'dinner';
+                    container.innerHTML = Object.keys(CATEGORY_LABELS).map(cat => {
+                        const group = filtered.filter(r => groupOf(r) === cat);
+                        if (!group.length) return '';
+                        const title = { side: 'Sides', snack: 'Snacks' }[cat] || CATEGORY_LABELS[cat];
+                        return `<div class="pill-group cat-${cat}">${title}</div>` + group.map(pillHTML).join('');
+                    }).join('');
+                } else {
+                    container.innerHTML = filtered.map(pillHTML).join('');
+                }
             }
 
             let draggedPlanItemId = null;
