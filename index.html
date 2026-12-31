@@ -1504,7 +1504,9 @@
                             📂 Import Backup
                             <input type="file" accept=".json,application/json" style="display: none;" onchange="importOfflineBackup(event)">
                         </label>
+                        <button type="button" style="font-size: 0.84rem;" onclick="toggleBackups()">🕒 Go Back to an Earlier Day</button>
                     </div>
+                    <div id="backupBox" style="display: none; margin-top: 0.75rem;"></div>
 
                 </div>
 
@@ -1755,6 +1757,8 @@
             const BASE_KEY = 'mealPlannerSharedBase_v1';    // what the server last had; the difference is unsent changes
             const SESSION_KEY = 'mealPlannerSignedIn';
             const HOUSEHOLD_KEY = 'mealPlannerHousehold';    // whose plan the copies above belong to
+            const DEVICE_KEY = 'mealPlannerDevice';
+            const JOIN_KEY = 'mealPlannerJoining';           // name and code typed at sign-up, until the email is confirmed
             const LEGACY_DB_KEY = 'mealPlannerOfflineDB_v1'; // pre-sync data: read only, never changed
 
             // ---------- Local copy ----------
@@ -1784,11 +1788,12 @@
 
             // ---------- Sync ----------
             // Compares records the way the server stores them: key order and empty fields don't count.
+            // "seen" is bookkeeping for pantry counts, not something a person changed.
             function canon(rec) {
                 if (!rec) return '';
                 const out = {};
                 Object.keys(rec).sort().forEach(k => {
-                    if (rec[k] !== null && rec[k] !== undefined) out[k] = rec[k];
+                    if (k !== 'seen' && rec[k] !== null && rec[k] !== undefined) out[k] = rec[k];
                 });
                 return JSON.stringify(out);
             }
@@ -1817,6 +1822,7 @@
             let pushing = false;
             let pushTimer = null;
             let pendingJoin = null;
+            let confirmingEmail = false; // a new account waiting for its email link to be tapped
 
             function ui(name, ...args) {
                 if (typeof window[name] === 'function') window[name](...args);
@@ -1836,19 +1842,60 @@
                 return updates;
             }
 
+            // Pantry counts are sent as "2 fewer", not "now 3", so two phones using the same item
+            // both count. Each send is stamped with this device's latest batch, which shows whether
+            // it arrived if the connection dropped before the reply: it is never counted twice.
+            function deviceId() {
+                let id = localStorage.getItem(DEVICE_KEY);
+                if (!id) {
+                    id = 'd' + [...crypto.getRandomValues(new Uint32Array(2))].map(n => n.toString(36)).join('');
+                    localStorage.setItem(DEVICE_KEY, id);
+                }
+                return id;
+            }
+
+            function hasBatch(rec, batch) { return Boolean(rec && rec.seen && rec.seen[deviceId()] === batch); }
+
+            // The server's pantry item plus whatever this device changed and has not sent yet.
+            function mergePantryItem(local, known, remote, sent) {
+                const out = Object.assign({}, remote);
+                new Set([...Object.keys(local), ...Object.keys(known)]).forEach(f => {
+                    if (f === 'id' || f === 'seen' || f === 'quantity') return;
+                    if ((local[f] ?? null) === (known[f] ?? null)) return;
+                    if (local[f] === undefined) delete out[f]; else out[f] = local[f];
+                });
+                let counted = Number(known.quantity) || 0;
+                if (sent && sent.items[remote.id] !== undefined && hasBatch(remote, sent.batch) && !hasBatch(known, sent.batch)) {
+                    counted += sent.items[remote.id]; // our last send did arrive
+                }
+                const unsent = roundQty((Number(local.quantity) || 0) - counted);
+                if (unsent || Number(remote.quantity) < 0) out.quantity = Math.max(0, roundQty((Number(remote.quantity) || 0) + unsent));
+                return out;
+            }
+
             function receive(server) {
                 const db = loadDB();
                 const base = readJSON(BASE_KEY) || {};
                 const newBase = {};
+                if (base._sent) newBase._sent = base._sent;
+                if (base._claims) newBase._claims = base._claims;
                 let changed = false;
                 COLLECTIONS.forEach(c => {
                     const remote = compact(server && server[c]);
                     const local = byId(db[c]);
                     const known = base[c] || {};
                     const merged = [];
+                    if (c === 'pantry') Object.values(remote).forEach(r => { if (typeof r.quantity === 'number') r.quantity = roundQty(r.quantity); });
                     new Set([...Object.keys(local), ...Object.keys(remote)]).forEach(id => {
-                        const unsent = canon(local[id]) !== canon(known[id]);
-                        const keep = unsent ? local[id] : remote[id];
+                        // Leftovers of a record deleted while another phone changed it have no id: they are not shown, and get deleted.
+                        const theirs = remote[id] && remote[id].id ? remote[id] : undefined;
+                        let keep;
+                        if (c === 'pantry' && known[id] && local[id]) {
+                            keep = theirs && mergePantryItem(local[id], known[id], theirs, base._sent);
+                        } else {
+                            const unsent = canon(local[id]) !== canon(known[id]);
+                            keep = unsent ? local[id] : theirs;
+                        }
                         if (canon(keep) !== canon(local[id])) changed = true;
                         if (keep) merged.push(keep);
                     });
@@ -1861,16 +1908,53 @@
                 return changed;
             }
 
+            // Turns changed records into what is sent. Pantry items go field by field, counts as differences.
+            function toWire(updates, base, batch) {
+                const wire = {}, items = {};
+                Object.entries(updates).forEach(([path, rec]) => {
+                    const id = path.slice(path.indexOf('/') + 1);
+                    const known = path.startsWith('pantry/') && (base.pantry || {})[id];
+                    if (!rec || !known || !known.id) {
+                        wire[path] = rec && rec.seen ? Object.assign({}, rec, { seen: null }) : rec;
+                        return;
+                    }
+                    new Set([...Object.keys(rec), ...Object.keys(known)]).forEach(f => {
+                        if (f === 'id' || f === 'seen' || (rec[f] ?? null) === (known[f] ?? null)) return;
+                        if (f === 'quantity' && typeof rec[f] === 'number' && typeof known[f] === 'number' && known[f] >= 0) {
+                            items[id] = roundQty(rec[f] - known[f]);
+                            wire[`${path}/quantity`] = { '.sv': { increment: items[id] } };
+                            wire[`${path}/seen/${deviceId()}`] = batch;
+                        } else {
+                            wire[`${path}/${f}`] = rec[f] ?? null;
+                        }
+                    });
+                });
+                return { wire: wire, items: items };
+            }
+
+            // Only one open tab at a time may do this. Returns false if another tab is busy with it.
+            async function oneTab(name, action) {
+                if (!navigator.locks) { await action(); return true; }
+                return navigator.locks.request('mealplanner-' + name, { ifAvailable: true }, async lock => {
+                    if (!lock) return false;
+                    await action();
+                    return true;
+                });
+            }
+
             function schedulePush(delay) {
                 clearTimeout(pushTimer);
                 pushTimer = setTimeout(push, delay === undefined ? 120 : delay);
                 ui('renderSyncStatus');
             }
 
-            async function api(path, method, body) {
+            async function api(path, method, body, query, headers) {
                 const token = await user.getIdToken();
-                return origFetch(`${FIREBASE_CONFIG.databaseURL}/${path}.json?auth=${token}`, {
+                return origFetch(`${FIREBASE_CONFIG.databaseURL}/${path}.json?auth=${token}${query || ''}`, {
                     method: method,
+                    headers: headers || {},
+                    // A reply that never comes must not hold up everything after it.
+                    signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined,
                     cache: 'no-store',
                     body: body === undefined ? undefined : JSON.stringify(body)
                 });
@@ -1878,24 +1962,11 @@
 
             async function push() {
                 if (!ready || !user || pushing) return;
-                const updates = pendingUpdates();
-                if (!Object.keys(updates).length) { ui('renderSyncStatus'); return; }
+                if (!Object.keys(pendingUpdates()).length) { ui('renderSyncStatus'); return; }
                 pushing = true;
-                const target = household;
                 let retry = 0;
                 try {
-                    const res = await api('households/' + target, 'PATCH', updates);
-                    if (target !== household) return; // switched plans meanwhile
-                    if (res.status === 401 || res.status === 403) onDenied();
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
-                    const base = readJSON(BASE_KEY) || {};
-                    Object.entries(updates).forEach(([path, rec]) => {
-                        const cut = path.indexOf('/');
-                        const c = path.slice(0, cut), id = path.slice(cut + 1);
-                        base[c] = base[c] || {};
-                        if (rec) base[c][id] = rec; else delete base[c][id];
-                    });
-                    localStorage.setItem(BASE_KEY, JSON.stringify(base));
+                    if (!await oneTab('push', sendChanges)) retry = 1000;
                 } catch (e) {
                     retry = 5000; // changes stay on the device and are sent again
                 } finally {
@@ -1903,6 +1974,52 @@
                 }
                 if (retry || Object.keys(pendingUpdates()).length) schedulePush(retry);
                 ui('renderSyncStatus');
+            }
+
+            async function sendChanges() {
+                const target = household;
+                let base = readJSON(BASE_KEY) || {};
+                if (base._sent) {
+                    // The last send got no reply. See what the server has before sending again.
+                    const res = await api('households/' + target, 'GET');
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const server = await res.json();
+                    if (target !== household) return;
+                    receive(server);
+                    base = readJSON(BASE_KEY) || {};
+                    delete base._sent;
+                    localStorage.setItem(BASE_KEY, JSON.stringify(base));
+                    ui('onSharedDataChanged');
+                }
+                const updates = pendingUpdates();
+                if (!Object.keys(updates).length) return;
+                const batch = newId();
+                const { wire, items } = toWire(updates, base, batch);
+                if (Object.keys(items).length) {
+                    base._sent = { batch: batch, items: items };
+                    localStorage.setItem(BASE_KEY, JSON.stringify(base));
+                }
+                const res = await api('households/' + target, 'PATCH', wire);
+                if (target !== household) return; // switched plans meanwhile
+                if (res.status === 401 || res.status === 403) onDenied();
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                base = readJSON(BASE_KEY) || {};
+                delete base._sent;
+                Object.entries(wire).forEach(([path, value]) => {
+                    const [c, id, field] = path.split('/');
+                    base[c] = base[c] || {};
+                    if (!field) {
+                        if (value) base[c][id] = value; else delete base[c][id];
+                        return;
+                    }
+                    const rec = base[c][id];
+                    if (!rec || field === 'seen') return;
+                    if (field !== 'quantity' || items[id] === undefined) { rec[field] = value; return; }
+                    if (hasBatch(rec, batch)) return; // the server's copy arrived first and includes this
+                    rec.quantity = roundQty((Number(rec.quantity) || 0) + items[id]);
+                    rec.seen = Object.assign({}, rec.seen, { [deviceId()]: batch });
+                });
+                localStorage.setItem(BASE_KEY, JSON.stringify(base));
             }
 
             function stopListening() {
@@ -1923,6 +2040,7 @@
                     if (changed || first) ui('onSharedDataChanged');
                     push();
                     settleCookedMeals();
+                    backupToday(server);
                     if (first && !loadDB().recipes.length) offerLegacyData();
                     if (first) addSelfToHousehold();
                 }, () => {
@@ -2033,6 +2151,58 @@
                 reader.readAsText(file);
             };
 
+            // ---------- Daily copies ----------
+            // The first phone to open the plan each day saves a copy of it, and the newest 14 are kept.
+            const BACKUPS_KEPT = 14;
+            let backupTried = '';
+
+            async function backupNames(id) {
+                const res = await api('backups/' + id, 'GET', undefined, '&shallow=true');
+                if (!res.ok) throw new Error('Could not get the saved copies. Please try again.');
+                return Object.keys(await res.json() || {}).sort();
+            }
+
+            async function backupToday(server) {
+                const target = household;
+                const day = formatISO(new Date());
+                if (backupTried === target + day || !Object.keys(compact(server.recipes)).length) return;
+                backupTried = target + day;
+                try {
+                    const names = await backupNames(target);
+                    if (!names.includes(day)) {
+                        const res = await api(`backups/${target}/${day}`, 'PUT', { at: { '.sv': 'timestamp' }, plan: server });
+                        if (!res.ok) return;
+                        names.push(day);
+                    }
+                    for (const old of names.sort().slice(0, -BACKUPS_KEPT)) await api(`backups/${target}/${old}`, 'DELETE');
+                } catch (e) {
+                    backupTried = ''; // offline: tried again later
+                }
+            }
+
+            window.mealBackups = {
+                list: async () => (await backupNames(household)).reverse(),
+                read: async function(name) {
+                    const res = await api(`backups/${household}/${name}`, 'GET');
+                    const saved = res.ok && await res.json();
+                    if (!saved || !saved.plan) throw new Error('Could not open that copy. Please try again.');
+                    const out = {};
+                    COLLECTIONS.forEach(c => { out[c] = Object.values(compact(saved.plan[c])).filter(r => r.id); });
+                    return out;
+                },
+                restore: async function(data) {
+                    if (!ready || !connected) throw new Error('Connect to the internet first.');
+                    // Keep how things are now, so going back can itself be undone.
+                    const now = new Date(), db = loadDB(), plan = {};
+                    COLLECTIONS.forEach(c => { plan[c] = byId(db[c]); });
+                    const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join('');
+                    const res = await api(`backups/${household}/${formatISO(now)}T${time}`, 'PUT', { at: { '.sv': 'timestamp' }, plan: plan });
+                    if (!res.ok) throw new Error('Could not save a copy of the current plan first, so nothing was changed.');
+                    saveDB(Object.assign({}, data, { people: loadDB().people })); // who lives here now
+                    ui('onSharedDataChanged');
+                }
+            };
+
             // ---------- Cooked meals ----------
             // A meal still on the calendar when its day ends counts as cooked, so its
             // ingredients leave the pantry. plan.used records what was taken: it stops a
@@ -2044,7 +2214,8 @@
                 return db.plan.filter(p => typeof p.used !== 'string' && p.plan_date >= COOKED_FROM && p.plan_date < today);
             }
 
-            function useIngredients(db, meal) {
+            // What cooking this meal takes, as "item id:amount" entries.
+            function ingredientsUsed(db, meal) {
                 const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
                 const used = [];
                 parseIngredients(recipe && recipe.ingredients).forEach(ing => {
@@ -2053,21 +2224,61 @@
                     db.pantry.filter(x => (x.name || '').trim().toLowerCase() === ing.key).forEach(item => {
                         const amount = Math.min(left, Number(item.quantity) || 0);
                         if (amount <= 0) return;
-                        item.quantity = roundQty(Number(item.quantity) - amount);
                         left = roundQty(left - amount);
                         used.push(`${item.id}:${amount}`);
                     });
                 });
-                if (recipe && recipe.on_hand) {
-                    recipe.on_hand = 0;
-                    used.push('onhand:1');
+                if (recipe && recipe.on_hand) used.push('onhand:1');
+                return used;
+            }
+
+            // Takes a claimed meal's ingredients out of the pantry, once.
+            function finishClaim(mealId) {
+                const base = readJSON(BASE_KEY) || {};
+                const used = base._claims && base._claims[mealId];
+                if (!used) return false;
+                delete base._claims[mealId];
+                const db = loadDB();
+                const meal = db.plan.find(p => String(p.id) === String(mealId));
+                if (base.plan && base.plan[mealId]) base.plan[mealId].used = used;
+                let took = false;
+                if (meal) {
+                    meal.used = used;
+                    used.split(',').forEach(entry => {
+                        const [id, amount] = entry.split(':');
+                        if (id === 'by') return;
+                        took = true;
+                        if (id === 'onhand') {
+                            const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
+                            if (recipe) recipe.on_hand = 0;
+                            return;
+                        }
+                        const item = db.pantry.find(x => String(x.id) === id);
+                        if (item) item.quantity = Math.max(0, roundQty((Number(item.quantity) || 0) - Number(amount)));
+                    });
                 }
-                meal.used = used.join(',');
+                localStorage.setItem(BASE_KEY, JSON.stringify(base));
+                saveDB(db);
+                return took;
+            }
+
+            function setClaim(mealId, used) {
+                const base = readJSON(BASE_KEY) || {};
+                base._claims = base._claims || {};
+                if (used) base._claims[mealId] = used; else delete base._claims[mealId];
+                localStorage.setItem(BASE_KEY, JSON.stringify(base));
             }
 
             function returnIngredients(db, meal) {
+                if (((readJSON(BASE_KEY) || {})._claims || {})[meal.id]) {
+                    // Marked as cooked, but nothing has left the pantry yet, so nothing goes back.
+                    setClaim(meal.id, null);
+                    delete meal.used;
+                    return;
+                }
                 (meal.used || '').split(',').filter(Boolean).forEach(entry => {
                     const [id, amount] = entry.split(':');
+                    if (id === 'by') return;
                     if (id === 'onhand') {
                         const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
                         if (recipe) recipe.on_hand = 1;
@@ -2081,20 +2292,44 @@
 
             let settling = false;
             async function settleCookedMeals() {
-                if (settling || !ready || !user || !mealsToSettle(loadDB()).length) return;
+                const claims = () => Object.keys((readJSON(BASE_KEY) || {})._claims || {});
+                if (settling || !ready || !user || !(mealsToSettle(loadDB()).length || claims().length)) return;
                 settling = true;
                 try {
-                    // Work from the server's latest copy: another phone may have done this already.
-                    const target = household;
-                    const res = await api('households/' + target, 'GET');
-                    if (!res.ok || target !== household) return;
-                    receive(await res.json());
-                    const db = loadDB();
-                    const meals = mealsToSettle(db);
-                    meals.forEach(meal => useIngredients(db, meal));
-                    if (meals.length) saveDB(db);
-                    ui('onSharedDataChanged');
-                    if (meals.some(meal => meal.used)) ui('showToast', 'Pantry updated for the meals you cooked ✓');
+                    await oneTab('settle', async () => {
+                        const target = household;
+                        const res = await api('households/' + target, 'GET');
+                        if (!res.ok) return;
+                        const server = await res.json();
+                        if (target !== household) return;
+                        receive(server);
+                        let took = false;
+                        // Claims that got no reply last time: ours if the server has our exact text.
+                        const plans = compact(server && server.plan);
+                        claims().forEach(id => {
+                            if (plans[id] && plans[id].used === readJSON(BASE_KEY)._claims[id]) took = finishClaim(id) || took;
+                            else setClaim(id, null);
+                        });
+                        for (const { id } of mealsToSettle(loadDB())) {
+                            const db = loadDB();
+                            const meal = db.plan.find(p => p.id === id);
+                            // Changes to the meal itself are sent first; this runs again after that.
+                            if (!meal || !plans[id] || canon(meal) !== canon(plans[id])) continue;
+                            const used = ingredientsUsed(db, meal).concat(`by:${deviceId()}-${newId()}`).join(',');
+                            setClaim(id, used);
+                            // Only succeeds if no other phone has marked this meal as cooked.
+                            const claim = await api(`households/${target}/plan/${id}/used`, 'PUT', used, '', { 'if-match': 'null_etag' });
+                            if (target !== household) return;
+                            if (claim.ok) { took = finishClaim(id) || took; continue; }
+                            // Refused: another phone was first, unless a repeat of our own request got here twice.
+                            const now = await api(`households/${target}/plan/${id}/used`, 'GET');
+                            if (!now.ok || target !== household) return; // checked again next time
+                            if (await now.json() === used) took = finishClaim(id) || took;
+                            else setClaim(id, null);
+                        }
+                        ui('onSharedDataChanged');
+                        if (took) ui('showToast', 'Pantry updated for the meals you cooked ✓');
+                    });
                 } catch (e) {
                     // Offline: tried again on reconnecting.
                 } finally {
@@ -2147,6 +2382,20 @@
                     return auth.createUserWithEmailAndPassword(email, password).catch(e => { pendingJoin = null; throw e; });
                 },
                 resetPassword: email => auth.sendPasswordResetEmail(email),
+                resendEmail: () => user.sendEmailVerification(),
+                checkEmail: async function() {
+                    await user.reload();
+                    if (!user.emailVerified) throw new Error('Not confirmed yet. Tap the link in the email first, then try again.');
+                    if (!confirmingEmail) return; // already carrying on
+                    confirmingEmail = false;
+                    await user.getIdToken(true); // the server needs to see the confirmation too
+                    await onUser(user);
+                },
+                // A mistyped address: nothing was set up yet, so the login goes too.
+                discardLogin: async function() {
+                    localStorage.removeItem(JOIN_KEY);
+                    try { await user.delete(); } catch (e) { await window.mealAccount.signOut(); }
+                },
                 // No code: start (or go back to) this account's own plan.
                 join: async function(name, code) {
                     const clean = cleanCode(code);
@@ -2188,7 +2437,7 @@
                 signOut: async function() {
                     stopListening();
                     await auth.signOut();
-                    [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY].forEach(k => localStorage.removeItem(k));
+                    [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY, JOIN_KEY].forEach(k => localStorage.removeItem(k));
                 }
             };
 
@@ -2234,6 +2483,7 @@
                     for (const id of new Set([person.household, person.uid])) {
                         if (!id || id === 'home' || everyone.some(p => p.uid !== person.uid && p.household === id)) continue;
                         await dropCode(id);
+                        await adminCall('backups/' + id, 'DELETE');
                         await adminCall('households/' + id, 'DELETE');
                     }
                 }
@@ -2263,6 +2513,7 @@
 
             async function onUser(next) {
                 stopListening();
+                confirmingEmail = false;
                 user = next;
                 if (!user) {
                     household = null;
@@ -2289,8 +2540,23 @@
                         enter(member.name, target);
                         return;
                     }
-                    if (joinDetails) {
-                        try { await window.mealAccount.join(joinDetails.name, joinDetails.code); return; }
+                    const saved = readJSON(JOIN_KEY);
+                    const details = joinDetails || (saved && saved.uid === user.uid ? saved : null);
+                    if (!user.emailVerified) {
+                        let problem = '';
+                        if (joinDetails) {
+                            localStorage.setItem(JOIN_KEY, JSON.stringify(Object.assign({ uid: user.uid }, joinDetails)));
+                            await user.sendEmailVerification().catch(() => { problem = 'The email could not be sent. Tap Send It Again.'; });
+                        }
+                        if (user !== next) return;
+                        confirmingEmail = true;
+                        ui('openAuthGate', 'verify', problem);
+                        ui('showVerifyEmail', user.email);
+                        return;
+                    }
+                    localStorage.removeItem(JOIN_KEY);
+                    if (details) {
+                        try { await window.mealAccount.join(details.name, details.code); return; }
                         catch (e) { ui('openAuthGate', 'join', e.message); return; }
                     }
                     ui('openAuthGate', 'join');
@@ -2319,6 +2585,7 @@
                 document.addEventListener('visibilitychange', () => {
                     push();
                     if (!document.hidden) kickIfBlocked().catch(() => {});
+                    if (!document.hidden && confirmingEmail) window.mealAccount.checkEmail().catch(() => {});
                 });
                 window.addEventListener('storage', e => { if (e.key === DB_KEY) ui('onSharedDataChanged'); });
                 auth.onAuthStateChanged(onUser);
@@ -2885,7 +3152,7 @@
                 if (btn) btn.textContent = inp.type === 'password' ? '👁️' : '🙈';
             }
 
-            const AUTH_FORMS = { login: 'authLoginForm', create: 'authCreateForm', join: 'authJoinForm' };
+            const AUTH_FORMS = { login: 'authLoginForm', create: 'authCreateForm', join: 'authJoinForm', verify: 'authVerifyForm' };
 
             function showAuthError(message) {
                 const el = document.getElementById('authError');
@@ -2898,7 +3165,7 @@
                 Object.entries(AUTH_FORMS).forEach(([name, id]) => {
                     document.getElementById(id).style.display = name === tab ? 'flex' : 'none';
                 });
-                document.getElementById('authTabs').style.display = tab === 'join' ? 'none' : 'grid';
+                document.getElementById('authTabs').style.display = tab === 'join' || tab === 'verify' ? 'none' : 'grid';
                 [['login', 'authTabLoginBtn'], ['create', 'authTabCreateBtn']].forEach(([name, id]) => {
                     const btn = document.getElementById(id);
                     btn.classList.toggle('primary', name === tab);
@@ -2961,6 +3228,20 @@
                 return submitAuth(e, () => window.mealAccount.join(authValue('authJoinName').trim(), authValue('authJoinCode').trim()));
             }
 
+            function showVerifyEmail(email) {
+                document.getElementById('authVerifyEmail').textContent = email;
+            }
+
+            function handleVerifyEmail(e) {
+                return submitAuth(e, () => window.mealAccount.checkEmail());
+            }
+
+            async function resendVerifyEmail() {
+                showAuthError('');
+                try { await window.mealAccount.resendEmail(); alert('Sent. It can take a few minutes, and may land in spam.'); }
+                catch (err) { showAuthError(friendlyAuthError(err)); }
+            }
+
             async function sendPasswordReset(email) {
                 if (!email) { showAuthError('Type your email first, then tap Forgot password.'); return; }
                 try {
@@ -2977,6 +3258,48 @@
                     ? 'Some changes on this device have not synced yet and will be lost. Log out anyway?'
                     : 'Log out on this device? Your shared plan stays safe online.')) return;
                 await window.mealAccount.signOut();
+            }
+
+            // ---------- Earlier days ----------
+            function backupLabel(name) {
+                const [day, time] = name.split('T');
+                const date = new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+                return time ? `${date}, before going back at ${Number(time.slice(0, 2))}:${time.slice(2, 4)}` : date;
+            }
+
+            async function toggleBackups() {
+                const box = document.getElementById('backupBox');
+                if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+                box.style.display = '';
+                box.innerHTML = '<div class="hint">Looking…</div>';
+                try {
+                    const names = await window.mealBackups.list();
+                    box.innerHTML = `<div class="hint">A copy of your plan is saved each day someone opens the app. The newest 14 are kept.</div>
+                        <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.5rem;"></div>`;
+                    names.forEach(name => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.style.fontSize = '0.84rem';
+                        btn.textContent = backupLabel(name);
+                        btn.onclick = () => restoreDay(name);
+                        box.lastElementChild.append(btn);
+                    });
+                    if (!names.length) box.firstElementChild.textContent = 'No copies yet. The first is saved the next time the app opens.';
+                } catch (err) {
+                    box.innerHTML = '<div class="hint">Could not get the saved copies. Check your connection and try again.</div>';
+                }
+            }
+
+            async function restoreDay(name) {
+                try {
+                    const data = await window.mealBackups.read(name);
+                    if (!confirm(`Go back to ${backupLabel(name)}? This replaces the plan for everyone in your household. That copy has ${data.recipes.length} meals and ${data.pantry.length} pantry items; now there are ${recipes.length} and ${pantryItems.length}. How things are now is saved too, so you can undo this.`)) return;
+                    await window.mealBackups.restore(data);
+                    document.getElementById('backupBox').style.display = 'none';
+                    showToast('Plan restored ✓');
+                } catch (err) {
+                    alert(friendlyAuthError(err));
+                }
             }
 
             // ---------- Account panel ----------
@@ -5269,6 +5592,16 @@
                         <div class="hint" style="margin: 0.3rem 0 0;">Only if someone at home gave you one to share their plan. Leave it blank to start your own.</div>
                     </div>
                     <button type="submit" class="primary" style="width: 100%; margin-top: 0.35rem; min-height: 44px; font-size: 0.98rem;">Create Account</button>
+                </form>
+
+                <form id="authVerifyForm" class="form-group" style="display: none;" onsubmit="handleVerifyEmail(event)">
+                    <div>
+                        <strong>Confirm your email</strong>
+                        <div class="hint" style="margin: 0.3rem 0 0;">We sent a link to <strong id="authVerifyEmail" style="overflow-wrap: anywhere;"></strong>. Tap it, then come back here. Check your spam folder if you don't see it.</div>
+                    </div>
+                    <button type="submit" class="primary" style="width: 100%; margin-top: 0.35rem; min-height: 44px; font-size: 0.98rem;">I've Confirmed It</button>
+                    <button type="button" style="font-size: 0.86rem;" onclick="resendVerifyEmail()">Send It Again</button>
+                    <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="window.mealAccount.discardLogin()">Use a different email</button>
                 </form>
 
                 <form id="authJoinForm" class="form-group" style="display: none;" onsubmit="handleJoinHousehold(event)">
