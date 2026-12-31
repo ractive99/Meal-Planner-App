@@ -1508,6 +1508,19 @@
                     </div>
                     <div id="backupBox" style="display: none; margin-top: 0.75rem;"></div>
 
+                    <div style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border);">
+                        <button type="button" class="danger" style="font-size: 0.84rem;" onclick="toggleDeleteMe()">🗑️ Delete My Account</button>
+                        <form id="deleteMeForm" class="form-group" style="display: none; margin-top: 0.75rem;" onsubmit="handleDeleteMe(event)">
+                            <div class="hint">Your login, name and email are erased now, and this can't be undone. A plan you share stays for the others. If nobody else uses your plan, its meals, calendar, pantry and list are erased too, the next time the person who runs the app opens it. To keep a copy, tap Export Backup first.</div>
+                            <div>
+                                <label for="deleteMePassword">Your password</label>
+                                <input type="password" id="deleteMePassword" required autocomplete="current-password">
+                            </div>
+                            <div id="deleteMeError" role="alert" style="display: none; color: #ef4444; font-size: 0.88rem; font-weight: 600;"></div>
+                            <button type="submit" class="danger" style="width: 100%; min-height: 44px;">Delete My Account for Good</button>
+                        </form>
+                    </div>
+
                 </div>
 
                 <div class="panel-box" id="adminPanel" style="display: none;">
@@ -2391,6 +2404,35 @@
                     await user.getIdToken(true); // the server needs to see the confirmation too
                     await onUser(user);
                 },
+                // Erases this person's details and login. Their phone can't tell for certain whether anyone
+                // else uses the plan, so it is flagged, and the admin's app clears it if nobody does.
+                deleteMe: async function(password) {
+                    const me = user, plan = household;
+                    if (!me || !plan) throw new Error('Connect to the internet first.');
+                    try {
+                        await me.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(me.email, password));
+                    } catch (e) {
+                        throw /credential|wrong-password/.test(e.code || '') ? new Error('That password is not right.') : e;
+                    }
+                    if (await window.mealAdmin.role() === 'admin') throw new Error('You manage this app, so your account can\'t be deleted here.');
+                    await push(); // housemates get the last changes
+                    stopListening();
+                    try {
+                        for (const id of new Set([plan, me.uid])) if (id !== 'home') await adminCall('leftover/' + id, 'PUT', true);
+                        await adminCall(`households/${plan}/people/${me.uid}`, 'DELETE');
+                        await adminCall('members/' + me.uid, 'DELETE');
+                    } catch (e) {
+                        onUser(me); // still a member: carry on as before
+                        throw new Error('That did not finish. Check your connection and try again.');
+                    }
+                    signOutMessage = 'Your account has been deleted.';
+                    try {
+                        await me.delete().catch(() => new Promise(r => setTimeout(r, 1500)).then(() => me.delete()));
+                    } catch (e) {
+                        signOutMessage = 'Your details are deleted, but your login is not yet. Log in once more and tap Delete This Login.';
+                    }
+                    await window.mealAccount.signOut();
+                },
                 // A mistyped address: nothing was set up yet, so the login goes too.
                 discardLogin: async function() {
                     localStorage.removeItem(JOIN_KEY);
@@ -2476,6 +2518,17 @@
                 // For someone already removed: forgets their name and email. They stay locked out,
                 // and their login is erased if they ever use it again.
                 erase: person => adminCall('blocked/' + person.uid, 'PUT', { deleted: true }),
+                // Plans left behind by people who deleted their own account.
+                clearLeftovers: async function(everyone) {
+                    for (const id of Object.keys(await adminCall('leftover', 'GET') || {})) {
+                        if (id !== 'home' && !everyone.some(p => p.household === id)) {
+                            await dropCode(id);
+                            await adminCall('backups/' + id, 'DELETE');
+                            await adminCall('households/' + id, 'DELETE');
+                        }
+                        await adminCall('leftover/' + id, 'DELETE');
+                    }
+                },
                 remove: async function(person, everyone) {
                     await window.mealAdmin.block(person);
                     await adminCall('members/' + person.uid, 'DELETE');
@@ -3260,6 +3313,32 @@
                 await window.mealAccount.signOut();
             }
 
+            // ---------- Deleting your own account ----------
+            function toggleDeleteMe(open) {
+                const form = document.getElementById('deleteMeForm');
+                form.style.display = open === undefined ? (form.style.display === 'none' ? '' : 'none') : (open ? '' : 'none');
+                form.reset();
+                document.getElementById('deleteMeError').style.display = 'none';
+            }
+
+            async function handleDeleteMe(e) {
+                e.preventDefault();
+                const error = document.getElementById('deleteMeError');
+                const btn = e.target.querySelector('button[type="submit"]');
+                error.style.display = 'none';
+                if (!confirm('Delete your account for good? This can\'t be undone.')) return;
+                btn.disabled = true;
+                try {
+                    await window.mealAccount.deleteMe(document.getElementById('deleteMePassword').value);
+                    toggleDeleteMe(false);
+                } catch (err) {
+                    error.textContent = friendlyAuthError(err);
+                    error.style.display = '';
+                } finally {
+                    btn.disabled = false;
+                }
+            }
+
             // ---------- Earlier days ----------
             function backupLabel(name) {
                 const [day, time] = name.split('T');
@@ -3399,7 +3478,10 @@
                 let role = 'none', people = [];
                 try {
                     role = await window.mealAdmin.role();
-                    if (role === 'admin') people = await window.mealAdmin.users();
+                    if (role === 'admin') {
+                        people = await window.mealAdmin.users();
+                        window.mealAdmin.clearLeftovers(people).catch(() => {}); // tried again next time
+                    }
                 } catch (err) { /* offline or signed out: nothing to manage */ }
                 panel.style.display = role === 'none' ? 'none' : '';
                 if (role === 'none') { box.innerHTML = ''; return; }
@@ -5616,6 +5698,7 @@
                     </div>
                     <button type="submit" class="primary" style="width: 100%; margin-top: 0.35rem; min-height: 44px; font-size: 0.98rem;">Continue</button>
                     <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="window.mealAccount.signOut()">Use a different account</button>
+                    <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="if (confirm('Delete this login for good?')) window.mealAccount.discardLogin()">Delete This Login</button>
                 </form>
             </div>
         </div>
