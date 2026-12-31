@@ -1418,6 +1418,12 @@
                         </div>
                     </div>
 
+                    <div class="search-box" style="margin-bottom: 0.7rem;">
+                        <span class="search-icon">🔍</span>
+                        <input type="text" id="pantrySearch" placeholder="Search your pantry..." oninput="renderPantryList()">
+                        <button type="button" class="search-clear" id="pantrySearchClearBtn" onclick="clearPantrySearch()">✕</button>
+                    </div>
+
                     <div id="pantryListContainer" style="display: flex; flex-direction: column; gap: 0.5rem;"></div>
                 </div>
             </section>
@@ -4254,7 +4260,7 @@
                     const data = await res.json();
                     textarea.value = '';
                     pantryItems = await (await window.offlineApiFetch(`/api/pantry?user_id=${currentUserId}`)).json();
-                    renderPantryList();
+                    clearPantrySearch(); // so the new items are in view
                     renderShoppingList();
                     showToast(`Added ${data.count || 1} item(s) to ${location} ✓`);
                 } catch (err) {
@@ -4337,15 +4343,27 @@
                 renderPantryList();
             }
 
+            function clearPantrySearch() {
+                document.getElementById('pantrySearch').value = '';
+                renderPantryList();
+            }
+
             function renderPantryList() {
                 const container = document.getElementById('pantryListContainer');
                 const labelEl = document.getElementById('pantryCountLabel');
                 if (!container) return;
 
+                // "2 cans chicken" is listed under C, not 2.
+                const sortName = p => p.name.replace(/^[^\p{L}]+/u, '');
+                const search = document.getElementById('pantrySearch').value;
+                document.getElementById('pantrySearchClearBtn').classList.toggle('visible', search.length > 0);
+                const query = search.trim().toLowerCase();
+
                 const filtered = (pantryItems || []).filter(p => {
+                    if (query && !p.name.toLowerCase().includes(query)) return false;
                     if (currentPantryFilter === 'all') return true;
                     return (p.location || 'Freezer').toLowerCase() === currentPantryFilter.toLowerCase();
-                });
+                }).sort((a, b) => sortName(a).localeCompare(sortName(b)) || a.name.localeCompare(b.name));
 
                 const totalUnits = filtered.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
                 if (labelEl) {
@@ -4354,6 +4372,10 @@
                 }
 
                 if (filtered.length === 0) {
+                    if (query) {
+                        container.innerHTML = `<div class="hint">Nothing ${currentPantryFilter === 'all' ? 'in stock' : `in ${currentPantryFilter}`} matches "${escapeHTML(search.trim())}".</div>`;
+                        return;
+                    }
                     container.innerHTML = currentPantryFilter === 'all'
                         ? '<div class="hint">No items in your pantry/freezer yet. Use the restock box above to add what you have on hand!</div>'
                         : `<div class="hint">No items in ${currentPantryFilter} yet.</div>`;
