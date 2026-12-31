@@ -1277,8 +1277,8 @@
                             <span>🧊 On Hand (Groceries already bought)</span>
                         </label>
                         <div>
-                            <label>Ingredients (comma separated)</label>
-                            <input type="text" id="rIng" placeholder="Pasta, chicken, parmesan, cream">
+                            <label>Ingredients (separate with commas, add x2 if you need two)</label>
+                            <input type="text" id="rIng" placeholder="Pasta, Hamburger x2, parmesan">
                         </div>
                         <div>
                             <label>Prep / HA Reminder Notes</label>
@@ -1300,7 +1300,7 @@
                         <div>
                             <h2>🧊 Pantry &amp; Freezer Inventory</h2>
                             <div class="hint" style="margin-bottom: 0;">
-                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and one of each ingredient is used up when a planned meal's day ends.
+                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and a meal's ingredients are used up when its planned day ends.
                             </div>
                         </div>
                     </div>
@@ -1491,8 +1491,8 @@
                         <span>🧊 On Hand (Groceries already bought)</span>
                     </label>
                     <div>
-                        <label>Ingredients (comma separated)</label>
-                        <input type="text" id="editIng" oninput="renderModalPantryStatus()">
+                        <label>Ingredients (separate with commas, add x2 if you need two)</label>
+                        <input type="text" id="editIng" placeholder="Pasta, Hamburger x2, parmesan" oninput="renderModalPantryStatus()">
                     </div>
                     <div>
                         <label>Prep / HA Reminder Notes</label>
@@ -1835,8 +1835,8 @@
             };
 
             // ---------- Cooked meals ----------
-            // A meal still on the calendar when its day ends counts as cooked, so one of each of
-            // its ingredients leaves the pantry. plan.used records what was taken: it stops a
+            // A meal still on the calendar when its day ends counts as cooked, so its
+            // ingredients leave the pantry. plan.used records what was taken: it stops a
             // second phone taking it again, and lets it be put back if the meal is removed.
             const COOKED_FROM = '2026-12-30'; // earlier meals were cooked before this feature existed
 
@@ -1848,13 +1848,16 @@
             function useIngredients(db, meal) {
                 const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
                 const used = [];
-                ((recipe && recipe.ingredients) || '').split(',').forEach(raw => {
-                    const name = raw.trim().toLowerCase();
-                    const item = name && db.pantry.find(x => (x.name || '').trim().toLowerCase() === name && Number(x.quantity) > 0);
-                    if (!item) return;
-                    const amount = Math.min(1, Number(item.quantity));
-                    item.quantity = Number(item.quantity) - amount;
-                    used.push(`${item.id}:${amount}`);
+                parseIngredients(recipe && recipe.ingredients).forEach(ing => {
+                    let left = ing.qty;
+                    // The same item can be in more than one place, such as freezer and fridge.
+                    db.pantry.filter(x => (x.name || '').trim().toLowerCase() === ing.key).forEach(item => {
+                        const amount = Math.min(left, Number(item.quantity) || 0);
+                        if (amount <= 0) return;
+                        item.quantity = roundQty(Number(item.quantity) - amount);
+                        left = roundQty(left - amount);
+                        used.push(`${item.id}:${amount}`);
+                    });
                 });
                 if (recipe && recipe.on_hand) {
                     recipe.on_hand = 0;
@@ -1872,7 +1875,7 @@
                         return;
                     }
                     const item = db.pantry.find(x => Number(x.id) === Number(id));
-                    if (item) item.quantity = Number(item.quantity || 0) + Number(amount);
+                    if (item) item.quantity = roundQty(Number(item.quantity || 0) + Number(amount));
                 });
                 delete meal.used;
             }
@@ -1909,9 +1912,11 @@
 
             window.loadGroceryState = function(week) {
                 const db = loadDB();
-                // Each entry is [ingredient, planned meals it covers]. Older records have no
-                // meals listed and cover every meal (cleared ones only until their week ends).
-                const entry = r => [r.key, typeof r.plans === 'string' ? r.plans.split(',').map(Number) : null];
+                // Each entry is [ingredient, amount covered per planned meal], stored as "meal" or
+                // "meal:amount". Older records have no meals listed and cover every meal
+                // (cleared ones only until their week ends).
+                const entry = r => [r.key, typeof r.plans === 'string'
+                    ? new Map(r.plans.split(',').map(s => s.split(':')).map(([id, qty]) => [Number(id), Number(qty || 1)])) : null];
                 return {
                     checked: db.grocery_checked.map(entry),
                     cleared: db.grocery_cleared.filter(r => typeof r.plans === 'string' || r.week === week).map(entry)
@@ -1921,8 +1926,8 @@
             window.storeGroceryState = function(week, checked, cleared) {
                 const db = loadDB();
                 const planned = new Set(db.plan.map(p => Number(p.id)));
-                const record = (extra) => ([key, plans]) => groceryRecord(key, Object.assign({}, extra, plans ? { plans: plans.join(',') } : {}));
-                const current = ([, plans]) => !plans || plans.some(id => planned.has(id));
+                const record = (extra) => ([key, plans]) => groceryRecord(key, Object.assign({}, extra, plans ? { plans: [...plans].map(([id, qty]) => qty === 1 ? id : `${id}:${qty}`).join(',') } : {}));
+                const current = ([, plans]) => !plans || [...plans.keys()].some(id => planned.has(id));
                 db.grocery_checked = checked.filter(current).map(record());
                 db.grocery_cleared = cleared.filter(current).map(record({ week: week }));
                 saveDB(db);
@@ -2361,9 +2366,7 @@
                     const rawText = body.items_text || body.raw_text || body.text || '';
                     const lines = String(rawText).split(/[\n,]+/).map(function(s) { return s.trim(); }).filter(Boolean);
                     lines.forEach(function(line) {
-                        let name = line, qty = defQty;
-                        const colon = line.match(/^(.+?)(?::\s*|\s+x)(\d+(?:\.\d+)?)$/);
-                        if (colon) { name = colon[1].trim(); qty = Number(colon[2]); }
+                        const { name, qty } = parseAmount(line, defQty);
                         const existing = db.pantry.find(function(x) {
                             return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === loc;
                         });
@@ -2508,7 +2511,7 @@
                 return `${y}-${m}-${d}`;
             }
 
-            // Ingredient -> ids of the planned meals it was ticked/cleared for (null = all of them).
+            // Ingredient -> amount ticked/cleared for each planned meal id (null = everything).
             let checkedGroceries = new Map();
             let clearedGroceries = new Map();
 
@@ -3045,10 +3048,7 @@
                 if (Boolean(recipe.on_hand)) {
                     return { total: 1, matched: 1, missing: 0, ready: true, onHand: true, missingItems: [], inStockItems: [] };
                 }
-                const ings = (recipe.ingredients || '')
-                    .split(',')
-                    .map(s => s.trim())
-                    .filter(Boolean);
+                const ings = parseIngredients(recipe.ingredients);
                 if (ings.length === 0) {
                     return { total: 0, matched: 0, missing: 0, ready: false, missingItems: [], inStockItems: [] };
                 }
@@ -3057,17 +3057,17 @@
                 const missingItems = [];
                 const inStockItems = [];
                 ings.forEach(ing => {
-                    const key = ing.toLowerCase();
-                    const entry = stockMap[key];
-                    if (entry && entry.quantity > 0) {
+                    const entry = stockMap[ing.key];
+                    const have = entry ? entry.quantity : 0;
+                    if (have >= ing.qty) {
                         matched += 1;
                         inStockItems.push({
-                            name: ing,
+                            name: withAmount(ing.name, ing.qty),
                             quantity: entry.quantity,
                             locations: Array.isArray(entry.locations) ? entry.locations.join('/') : (entry.locations || 'Pantry')
                         });
                     } else {
-                        missingItems.push(ing);
+                        missingItems.push({ key: ing.key, name: ing.name, need: ing.qty, have });
                     }
                 });
                 const missing = missingItems.length;
@@ -3485,6 +3485,32 @@
 
             let pantryItems = [];
 
+            // "Hamburger x2", "Hamburger (x2)", "Hamburger: 2" and "2x Hamburger" all mean two.
+            // A plain leading number ("2 cans chicken") is part of the name.
+            function parseAmount(text, defaultQty = 1) {
+                const clean = String(text || '').trim();
+                const after = clean.match(/^(.+?)(?:\s*:\s*|\s+[x×]\s*|\s*\([x×]\s*)(\d+(?:\.\d+)?)\)?$/i);
+                const before = clean.match(/^(\d+(?:\.\d+)?)\s*[x×]\s+(.+)$/i);
+                const name = after ? after[1].trim() : (before ? before[2].trim() : clean);
+                const qty = Number(after ? after[2] : (before ? before[1] : defaultQty));
+                return { key: name.toLowerCase(), name, qty: qty > 0 ? qty : 1 };
+            }
+
+            // One entry per ingredient; an ingredient listed twice is added together.
+            function parseIngredients(text) {
+                const byKey = new Map();
+                String(text || '').split(',').map(s => parseAmount(s)).filter(ing => ing.name).forEach(ing => {
+                    const seen = byKey.get(ing.key);
+                    if (seen) seen.qty = roundQty(seen.qty + ing.qty);
+                    else byKey.set(ing.key, ing);
+                });
+                return [...byKey.values()];
+            }
+
+            function roundQty(n) { return Math.round(n * 100) / 100; }
+
+            function withAmount(name, qty) { return qty === 1 ? name : `${name} x${qty}`; }
+
             function getPantryStockMap() {
                 const map = {};
                 (pantryItems || []).forEach(p => {
@@ -3517,12 +3543,9 @@
                 allPlanItems.forEach(item => {
                     if (!windowISOs.has(item.plan_date)) return;
                     if (isPlanItemOnHand(item)) return;
-                    (item.ingredients || '').split(',').forEach(rawIng => {
-                        const clean = rawIng.trim();
-                        if (!clean) return;
-                        const key = clean.toLowerCase();
-                        if (!needed[key]) needed[key] = { key, label: clean, neededCount: 0 };
-                        needed[key].neededCount += 1;
+                    parseIngredients(item.ingredients).forEach(({ key, name, qty }) => {
+                        if (!needed[key]) needed[key] = { key, label: name, neededCount: 0 };
+                        needed[key].neededCount = roundQty(needed[key].neededCount + qty);
                     });
                 });
 
@@ -3543,10 +3566,11 @@
                 return covered.sort((a, b) => a.label.localeCompare(b.label));
             }
 
-            function coversMeal(groceries, key, planItemId) {
-                if (!groceries.has(key)) return false;
+            // How much of what a planned meal needs has been ticked/cleared already.
+            function amountCovered(groceries, key, planItemId, needed) {
+                if (!groceries.has(key)) return 0;
                 const plans = groceries.get(key);
-                return !plans || plans.includes(planItemId);
+                return plans ? Math.min(needed, plans.get(planItemId) || 0) : needed;
             }
 
             function clearGroceries(items) {
@@ -3571,22 +3595,18 @@
                 allPlanItems.forEach(item => {
                     if (!windowISOs.has(item.plan_date) || item.plan_date < todayISO) return;
                     if (isPlanItemOnHand(item)) return;
-                    const rawList = (item.ingredients || '').split(',');
-                    rawList.forEach(rawIng => {
-                        const clean = rawIng.trim();
-                        if (!clean) return;
-                        const key = clean.toLowerCase();
+                    parseIngredients(item.ingredients).forEach(({ key, name, qty }) => {
                         if (!grouped[key]) {
                             grouped[key] = {
                                 key,
-                                label: clean,
+                                label: name,
                                 count: 0,
-                                plans: [],
+                                plans: new Map(),
                                 sources: []
                             };
                         }
-                        grouped[key].count += 1;
-                        grouped[key].plans.push(item.plan_item_id);
+                        grouped[key].count = roundQty(grouped[key].count + qty);
+                        grouped[key].plans.set(Number(item.plan_item_id), qty);
                         const tag = `${item.name} (${formatFriendlyDate(item.plan_date)})`;
                         if (!grouped[key].sources.includes(tag)) {
                             grouped[key].sources.push(tag);
@@ -3601,9 +3621,9 @@
                     const stock = pantryMap[it.key];
                     const stocked = stock ? stock.quantity : 0;
                     const cleared = clearedGroceries.has(it.key)
-                        ? it.plans.filter(id => coversMeal(clearedGroceries, it.key, id)).length : 0;
+                        ? [...it.plans].reduce((sum, [id, qty]) => sum + amountCovered(clearedGroceries, it.key, id, qty), 0) : 0;
                     // Items moved to the pantry are both cleared and in stock, so don't count them twice.
-                    const remaining = it.count - Math.max(stocked, cleared);
+                    const remaining = roundQty(it.count - Math.max(stocked, cleared));
                     if (remaining <= 0) return;
                     if (stocked > 0) it.sources.unshift(`Need ${it.count} • ${stocked} in ${stock.locations.join('/')}`);
                     it.count = remaining;
@@ -3784,19 +3804,23 @@
                     count: it.count,
                     meta: it.sources.join(', '),
                     plans: it.plans,
-                    // A meal added after ticking needs its own, so the item comes back unticked.
-                    checked: it.plans.every(id => coversMeal(checkedGroceries, it.key, id) || coversMeal(clearedGroceries, it.key, id))
+                    // A meal added (or needing more) after ticking brings the item back unticked.
+                    checked: [...it.plans].every(([id, qty]) =>
+                        Math.max(amountCovered(checkedGroceries, it.key, id, qty), amountCovered(clearedGroceries, it.key, id, qty)) >= qty)
                 }));
 
-                const manualItems = customShoppingItems.map(it => ({
-                    isCustom: true,
-                    id: it.id,
-                    key: `custom_${it.id}`,
-                    label: it.name,
-                    count: 1,
-                    meta: 'Manual',
-                    checked: Boolean(it.checked)
-                }));
+                const manualItems = customShoppingItems.map(it => {
+                    const { name, qty } = parseAmount(it.name);
+                    return {
+                        isCustom: true,
+                        id: it.id,
+                        key: `custom_${it.id}`,
+                        label: name,
+                        count: qty,
+                        meta: 'Manual',
+                        checked: Boolean(it.checked)
+                    };
+                });
 
                 const combined = [...manualItems, ...mealItems];
                 combined.sort((a, b) => {
@@ -3939,7 +3963,7 @@
                 }
                 const lines = items.map(it => {
                     const mark = it.checked ? '[x]' : '[ ]';
-                    const mult = it.count > 1 ? ` (x${it.count})` : '';
+                    const mult = it.count !== 1 ? ` (x${it.count})` : '';
                     return `${mark} ${it.label}${mult}`;
                 });
                 try {
@@ -3958,7 +3982,7 @@
                 }
 
                 const lines = items.map(it => {
-                    const mult = it.count > 1 ? ` (x${it.count})` : '';
+                    const mult = it.count !== 1 ? ` (x${it.count})` : '';
                     return `• ${it.label}${mult}`;
                 });
                 const messageBody = `🛒 Shopping List:\n${lines.join('\n')}`;
@@ -4102,12 +4126,14 @@
                     : 'Tap to set price';
                 const pricePillHTML = `<span class="price-pill ${srcClass}" title="${srcTitle}" onclick="event.stopPropagation(); promptEditItemPrice('${jsArg(it.label)}', ${unitPrice})">$${linePrice.toFixed(2)}</span>`;
 
+                const amountHTML = qty !== 1 ? ` <strong>(×${qty})</strong>` : '';
+
                 if (it.isCustom) {
                     return `
                         <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="toggleCustomShoppingItem(${it.id}, ${it.checked})">
                             <div class="shop-left">
                                 <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); toggleCustomShoppingItem(${it.id}, ${it.checked})">
-                                <span class="shop-name">${it.label}</span>
+                                <span class="shop-name">${it.label}${amountHTML}</span>
                             </div>
                             <div class="shop-right" style="display: flex; align-items: center; gap: 0.45rem;">
                                 ${pricePillHTML}
@@ -4123,7 +4149,7 @@
                     <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="${toggleCall}">
                         <div class="shop-left">
                             <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); ${toggleCall}">
-                            <span class="shop-name">${it.label}${it.count > 1 ? ` <strong>(×${it.count})</strong>` : ''}</span>
+                            <span class="shop-name">${it.label}${amountHTML}</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.5rem;">
                             ${pricePillHTML}
@@ -4283,7 +4309,7 @@
 
                 box.style.display = 'block';
                 const missingChips = status.missingItems.map(item =>
-                    `<span style="display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: rgba(239, 68, 68, 0.14); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35);">${item}</span>`
+                    `<span style="display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: rgba(239, 68, 68, 0.14); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35);">${withAmount(item.name, item.need)}${item.have ? ` (have ${item.have})` : ''}</span>`
                 ).join(' ');
 
                 const inStockChips = status.inStockItems.map(item =>
@@ -4322,8 +4348,13 @@
                 const status = getRecipePantryStatus({ on_hand: false, ingredients: ingText });
                 if (!status.missingItems || status.missingItems.length === 0) return;
 
-                const listed = new Set(customShoppingItems.filter(it => !it.checked).map(it => it.name.toLowerCase()));
-                const toAdd = status.missingItems.filter(item => !listed.has(item.toLowerCase()));
+                const listed = {};
+                customShoppingItems.filter(it => !it.checked).map(it => parseAmount(it.name)).forEach(it => {
+                    listed[it.key] = (listed[it.key] || 0) + it.qty;
+                });
+                const toAdd = status.missingItems
+                    .map(item => ({ name: item.name, qty: roundQty(item.need - item.have - (listed[item.key] || 0)) }))
+                    .filter(item => item.qty > 0);
                 if (toAdd.length === 0) {
                     showToast('Already on your Shopping List ✓');
                     return;
@@ -4332,7 +4363,7 @@
                     await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ name: item })
+                        body: JSON.stringify({ name: withAmount(item.name, item.qty) })
                     });
                 }
                 customShoppingItems = await (await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`)).json();
