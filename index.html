@@ -1436,6 +1436,17 @@
                     <h2>👤 Account</h2>
                     <div class="hint">Everyone in your household sees the same plan, pantry and shopping list.</div>
                     <div id="accountSettingsBox" style="margin-top: 0.65rem;"></div>
+
+                    <div style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border);">
+                        <strong style="font-size: 0.92rem;">🏠 Share this plan with someone at home</strong>
+                        <div class="hint">They create an account and enter your invite code. Friends who want their own plan don't need a code.</div>
+                        <div id="inviteCodeBox" style="display: none; font-size: 1.25rem; font-weight: 800; letter-spacing: 0.08em; margin: 0.5rem 0;"></div>
+                        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem;">
+                            <button type="button" id="inviteShowBtn" style="font-size: 0.84rem;" onclick="showInviteCode()">Show Invite Code</button>
+                            <button type="button" id="inviteNewBtn" style="display: none; font-size: 0.84rem;" onclick="replaceInviteCode()">New Code</button>
+                            <button type="button" style="font-size: 0.84rem;" onclick="switchHousehold()">Join Another Plan</button>
+                        </div>
+                    </div>
                     
                     <div style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border); display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
                         <button type="button" style="font-size: 0.84rem;" onclick="exportOfflineBackup()">💾 Export Backup (.json)</button>
@@ -1445,6 +1456,11 @@
                         </label>
                     </div>
 
+                </div>
+
+                <div class="panel-box" id="adminPanel" style="display: none;">
+                    <h2>🛡️ Admin</h2>
+                    <div id="adminBox"></div>
                 </div>
 
                 <div class="panel-box">
@@ -1656,6 +1672,7 @@
             const DB_KEY = 'mealPlannerShared_v1';          // this device's working copy
             const BASE_KEY = 'mealPlannerSharedBase_v1';    // what the server last had; the difference is unsent changes
             const SESSION_KEY = 'mealPlannerSignedIn';
+            const HOUSEHOLD_KEY = 'mealPlannerHousehold';    // whose plan the copies above belong to
             const LEGACY_DB_KEY = 'mealPlannerOfflineDB_v1'; // pre-sync data: read only, never changed
 
             // ---------- Local copy ----------
@@ -1709,6 +1726,9 @@
 
             let auth = null;
             let user = null;
+            let household = null;   // id of the plan this account uses
+            let deniedFor = null;
+            let signOutMessage = '';
             let listening = null;
             let ready = false;      // true once the server's copy has arrived
             let connected = false;
@@ -1779,9 +1799,12 @@
                 const updates = pendingUpdates();
                 if (!Object.keys(updates).length) { ui('renderSyncStatus'); return; }
                 pushing = true;
+                const target = household;
                 let retry = 0;
                 try {
-                    const res = await api('households/home', 'PATCH', updates);
+                    const res = await api('households/' + target, 'PATCH', updates);
+                    if (target !== household) return; // switched plans meanwhile
+                    if (res.status === 401 || res.status === 403) onDenied();
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const base = readJSON(BASE_KEY) || {};
                     Object.entries(updates).forEach(([path, rec]) => {
@@ -1808,22 +1831,43 @@
 
             function startListening() {
                 if (listening) return;
-                listening = firebase.database().ref('households/home');
+                listening = firebase.database().ref('households/' + household);
                 listening.on('value', snap => {
                     const first = !ready;
                     const server = snap.val() || {};
                     const changed = receive(server);
                     ready = true;
+                    deniedFor = null;
                     if (changed || first) ui('onSharedDataChanged');
                     push();
                     settleCookedMeals();
                     if (first && !loadDB().recipes.length) offerLegacyData();
                 }, () => {
-                    // Not (or no longer) a member of this household.
                     stopListening();
-                    localStorage.removeItem(SESSION_KEY);
-                    ui('openAuthGate', 'join');
+                    onDenied();
                 });
+            }
+
+            // The server refused this plan: blocked, removed, or moved to another household.
+            function onDenied() {
+                if (!user) return;
+                if (deniedFor === household) {
+                    localStorage.removeItem(SESSION_KEY);
+                    ui('openAuthGate', 'login', 'Could not open your plan. Please try again later.');
+                    return;
+                }
+                deniedFor = household;
+                onUser(user);
+            }
+
+            async function kickIfBlocked() {
+                const who = user;
+                if (!who) return false;
+                const res = await api('blocked/' + who.uid, 'GET');
+                if (!res.ok || !(await res.json()) || user !== who) return false;
+                signOutMessage = 'This account has been turned off. Ask the person who shared the app with you.';
+                await window.mealAccount.signOut();
+                return true;
             }
 
             // ---------- Bringing in older data ----------
@@ -1937,8 +1981,9 @@
                 settling = true;
                 try {
                     // Work from the server's latest copy: another phone may have done this already.
-                    const res = await api('households/home', 'GET');
-                    if (!res.ok) return;
+                    const target = household;
+                    const res = await api('households/' + target, 'GET');
+                    if (!res.ok || target !== household) return;
                     receive(await res.json());
                     const db = loadDB();
                     const meals = mealsToSettle(db);
@@ -1998,22 +2043,107 @@
                     return auth.createUserWithEmailAndPassword(email, password).catch(e => { pendingJoin = null; throw e; });
                 },
                 resetPassword: email => auth.sendPasswordResetEmail(email),
+                // No code: start (or go back to) this account's own plan.
                 join: async function(name, code) {
-                    const res = await api('members/' + user.uid, 'PUT', { name: name, code: code });
-                    if (res.status === 401 || res.status === 403) throw new Error('That family code is not right.');
+                    const clean = cleanCode(code);
+                    let target = user.uid;
+                    if (clean) {
+                        const found = await api('invites/' + clean, 'GET');
+                        target = found.ok ? await found.json() : null;
+                        if (!target) throw new Error('That invite code is not right.');
+                    }
+                    const record = { name: name, email: user.email, household: target, joined: Date.now() };
+                    if (clean) record.code = clean;
+                    const res = await api('members/' + user.uid, 'PUT', record);
+                    if (res.status === 401 || res.status === 403) throw new Error(clean ? 'That invite code is not right.' : 'Could not set up your plan.');
                     if (!res.ok) throw new Error('Could not join. Please try again.');
-                    enter(name);
+                    stopListening();
+                    enter(name, target);
+                },
+                ownsPlan: () => Boolean(user) && household === user.uid,
+                getInvite: async function() {
+                    const res = await api('householdCodes/' + household, 'GET');
+                    if (!res.ok) throw new Error('Could not get the code. Please try again.');
+                    return (await res.json()) || window.mealAccount.newInvite(null);
+                },
+                newInvite: async function(old) {
+                    const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+                    const code = [...crypto.getRandomValues(new Uint32Array(10))].map(n => letters[n % letters.length]).join('');
+                    // The database only accepts a household code that is already in the lookup list.
+                    for (const [path, value] of [['invites/' + code, household], ['householdCodes/' + household, code]]) {
+                        const res = await api(path, 'PUT', value);
+                        if (!res.ok) throw new Error('Could not make a new code. Please try again.');
+                    }
+                    if (old) await api('invites/' + old, 'DELETE');
+                    return code;
                 },
                 hasUnsent: () => Object.keys(pendingUpdates()).length > 0,
                 signOut: async function() {
                     stopListening();
                     await auth.signOut();
-                    [DB_KEY, BASE_KEY, SESSION_KEY].forEach(k => localStorage.removeItem(k));
+                    [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY].forEach(k => localStorage.removeItem(k));
                 }
             };
 
-            function enter(name) {
-                localStorage.setItem(SESSION_KEY, JSON.stringify({ uid: user.uid, name: name, email: user.email }));
+            function cleanCode(code) { return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+            // ---------- Admin ----------
+            async function adminCall(path, method, body) {
+                const res = await api(path, method, body);
+                if (!res.ok) throw new Error('That did not work. Please try again.');
+                return res.json();
+            }
+
+            window.mealAdmin = {
+                // 'admin', 'unclaimed' (no admin yet, and this account may become it) or 'none'
+                role: async function() {
+                    if (await adminCall('admins/' + user.uid, 'GET')) return 'admin';
+                    if (household !== 'home') return 'none';
+                    return (await adminCall('admins', 'GET')) ? 'none' : 'unclaimed';
+                },
+                claim: () => adminCall('admins/' + user.uid, 'PUT', true),
+                users: async function() {
+                    const [members, blocked] = await Promise.all([adminCall('members', 'GET'), adminCall('blocked', 'GET')]);
+                    const all = Object.assign({}, blocked || {}, members || {});
+                    return Object.entries(all).map(([uid, m]) => ({
+                        uid: uid, name: m.name || 'No name', email: m.email || '', joined: m.joined || 0,
+                        household: members && members[uid] ? m.household || 'home' : null,
+                        blocked: Boolean(blocked && blocked[uid]), me: uid === user.uid
+                    }));
+                },
+                block: async function(person) {
+                    await adminCall('blocked/' + person.uid, 'PUT', { name: person.name, email: person.email, at: Date.now() });
+                    // They may know their household's code, so it stops working and a new one is made when needed.
+                    if (person.household) await dropCode(person.household);
+                },
+                unblock: person => adminCall('blocked/' + person.uid, 'DELETE'),
+                remove: async function(person, everyone) {
+                    await window.mealAdmin.block(person);
+                    await adminCall('members/' + person.uid, 'DELETE');
+                    // Plans nobody uses any more go too. The first household's plan is never deleted.
+                    for (const id of new Set([person.household, person.uid])) {
+                        if (!id || id === 'home' || everyone.some(p => p.uid !== person.uid && p.household === id)) continue;
+                        await dropCode(id);
+                        await adminCall('households/' + id, 'DELETE');
+                    }
+                }
+            };
+
+            async function dropCode(id) {
+                const code = await adminCall('householdCodes/' + id, 'GET');
+                if (!code) return;
+                await adminCall('householdCodes/' + id, 'DELETE');
+                await adminCall('invites/' + code, 'DELETE');
+            }
+
+            function enter(name, target) {
+                household = target;
+                // Never mix one household's saved copy into another's plan.
+                if ((localStorage.getItem(HOUSEHOLD_KEY) || 'home') !== target) {
+                    [DB_KEY, BASE_KEY].forEach(k => localStorage.removeItem(k));
+                }
+                localStorage.setItem(HOUSEHOLD_KEY, target);
+                localStorage.setItem(SESSION_KEY, JSON.stringify({ uid: user.uid, name: name, email: user.email, household: target }));
                 ui('closeAuthGate');
                 ui('renderUserUI');
                 ui('onSharedDataChanged');
@@ -2024,8 +2154,10 @@
                 stopListening();
                 user = next;
                 if (!user) {
+                    household = null;
                     localStorage.removeItem(SESSION_KEY);
-                    ui('openAuthGate', 'login');
+                    ui('openAuthGate', 'login', signOutMessage);
+                    signOutMessage = '';
                     return;
                 }
                 const joinDetails = pendingJoin;
@@ -2035,14 +2167,25 @@
                     const res = await api('members/' + user.uid, 'GET');
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const member = await res.json();
-                    if (member) { enter(member.name); return; }
+                    if (await kickIfBlocked()) return;
+                    if (user !== next) return;
+                    if (member) {
+                        const target = member.household || 'home';
+                        // Accounts from before separate households: fill in the new details.
+                        if (!member.household || member.email !== user.email) {
+                            api('members/' + user.uid, 'PUT', Object.assign({}, member, { email: user.email, household: target })).then(() => ui('renderAdmin'), () => {});
+                        }
+                        enter(member.name, target);
+                        return;
+                    }
                     if (joinDetails) {
                         try { await window.mealAccount.join(joinDetails.name, joinDetails.code); return; }
                         catch (e) { ui('openAuthGate', 'join', e.message); return; }
                     }
                     ui('openAuthGate', 'join');
                 } catch (e) {
-                    if (cached && cached.uid === user.uid) enter(cached.name); // offline: use the saved copy
+                    if (user !== next) return;
+                    if (cached && cached.uid === user.uid) enter(cached.name, cached.household || 'home'); // offline: use the saved copy
                     else ui('openAuthGate', 'login', 'Could not reach the server. Check your connection and reopen the app.');
                 }
             }
@@ -2062,7 +2205,10 @@
                     ui('renderSyncStatus');
                 });
                 window.addEventListener('online', () => push());
-                document.addEventListener('visibilitychange', () => push());
+                document.addEventListener('visibilitychange', () => {
+                    push();
+                    if (!document.hidden) kickIfBlocked().catch(() => {});
+                });
                 window.addEventListener('storage', e => { if (e.key === DB_KEY) ui('onSharedDataChanged'); });
                 auth.onAuthStateChanged(onUser);
             };
@@ -2713,6 +2859,131 @@
                 document.getElementById('accountEmail').textContent = session.email || '';
                 document.getElementById('accountResetBtn').onclick = () => sendPasswordReset(session.email);
                 renderSyncStatus();
+                hideInviteCode();
+                renderAdmin();
+            }
+
+            // ---------- Sharing a plan ----------
+            let inviteCode = null;
+
+            function hideInviteCode() {
+                inviteCode = null;
+                document.getElementById('inviteCodeBox').style.display = 'none';
+                document.getElementById('inviteNewBtn').style.display = 'none';
+                document.getElementById('inviteShowBtn').textContent = 'Show Invite Code';
+            }
+
+            async function showInviteCode(replace) {
+                try {
+                    if (inviteCode && !replace) {
+                        await navigator.clipboard.writeText(`Join my meal planner: ${location.origin}${location.pathname}\nCreate an account and enter this invite code: ${inviteCode}`);
+                        showToast('Invite copied. Paste it into a text ✓');
+                        return;
+                    }
+                    inviteCode = replace ? await window.mealAccount.newInvite(inviteCode) : await window.mealAccount.getInvite();
+                    const box = document.getElementById('inviteCodeBox');
+                    box.textContent = `${inviteCode.slice(0, 5)}-${inviteCode.slice(5)}`;
+                    box.style.display = 'block';
+                    document.getElementById('inviteNewBtn').style.display = '';
+                    document.getElementById('inviteShowBtn').textContent = '📋 Copy Invite';
+                } catch (err) {
+                    showToast('Could not do that. Check your connection.');
+                }
+            }
+
+            function replaceInviteCode() {
+                if (confirm('Make a new code? The old one stops working. People already sharing your plan are not affected.')) showInviteCode(true);
+            }
+
+            async function switchHousehold() {
+                const own = window.mealAccount.ownsPlan();
+                const code = prompt(own ? 'Enter the invite code for the plan you want to join:'
+                    : 'Enter the invite code for the plan you want to join, or leave it blank for your own separate plan:');
+                if (code === null || (own && !code.trim())) return;
+                if (!confirm(own ? 'Switch to that plan? Your own plan is kept, and you can come back to it later.'
+                    : 'Leave the plan you are using now? You will need its invite code to come back.')) return;
+                if (window.mealAccount.hasUnsent() && !confirm('Some changes on this device have not synced yet and will be lost. Continue?')) return;
+                try {
+                    await window.mealAccount.join(window.mealAccount.session().name, code);
+                    showToast('Plan switched ✓');
+                } catch (err) {
+                    alert(friendlyAuthError(err));
+                }
+            }
+
+            // ---------- Admin ----------
+            // Names and emails are typed by strangers, so they are never treated as HTML.
+            function escapeHTML(text) {
+                const el = document.createElement('div');
+                el.textContent = text;
+                return el.innerHTML.replace(/"/g, '&quot;');
+            }
+
+            async function renderAdmin() {
+                const panel = document.getElementById('adminPanel');
+                const box = document.getElementById('adminBox');
+                let role = 'none', people = [];
+                try {
+                    role = await window.mealAdmin.role();
+                    if (role === 'admin') people = await window.mealAdmin.users();
+                } catch (err) { /* offline or signed out: nothing to manage */ }
+                panel.style.display = role === 'none' ? 'none' : '';
+                if (role === 'none') { box.innerHTML = ''; return; }
+                if (role === 'unclaimed') {
+                    box.innerHTML = `
+                        <div class="hint">Nobody manages this app yet. The admin can see who has an account, send password resets, and block or remove people. Only one person can take this.</div>
+                        <button type="button" class="primary" style="margin-top: 0.6rem;" onclick="claimAdmin()">Make Me the Admin</button>`;
+                    return;
+                }
+                const planName = id => id === 'home' ? 'Main household'
+                    : `${(people.find(p => p.uid === id) || people.find(p => p.household === id)).name}'s plan`;
+                const groups = {};
+                people.forEach(p => { (groups[p.household || ''] = groups[p.household || ''] || []).push(p); });
+                const order = Object.keys(groups).sort((a, b) => (b === 'home') - (a === 'home') || (a === '') - (b === '') || planName2(a).localeCompare(planName2(b)));
+                function planName2(id) { return id ? planName(id) : 'Removed'; }
+                box.innerHTML = `<div class="hint">${people.length} ${people.length === 1 ? 'person' : 'people'}. You can't see other households' plans or anyone's password.</div>`
+                    + order.map(id => `<div class="history-subhead">${escapeHTML(planName2(id))}</div>` + groups[id].map(p => `
+                        <div class="profile-item-row" data-person="${escapeHTML(p.uid)}" style="flex-wrap: wrap; gap: 0.6rem; margin-bottom: 0.5rem;">
+                            <div style="min-width: 0; overflow-wrap: anywhere;">
+                                <strong>${escapeHTML(p.name)}</strong>${p.me ? ' (you)' : ''}${p.blocked ? ' <span style="color: var(--danger); font-weight: 700;">Blocked</span>' : ''}
+                                <div class="hint" style="margin: 0;">${escapeHTML(p.email || 'Email shows after they next open the app')}${p.joined ? ` • Joined ${new Date(p.joined).toLocaleDateString()}` : ''}</div>
+                            </div>
+                            <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
+                                ${p.email ? '<button type="button" data-do="reset">🔒 Reset Password</button>' : ''}
+                                ${p.me ? '' : `<button type="button" data-do="${p.blocked ? 'unblock' : 'block'}">${p.blocked ? 'Allow Again' : 'Block'}</button>`}
+                                ${p.me || !p.household ? '' : '<button type="button" class="danger" data-do="remove">Remove</button>'}
+                            </div>
+                        </div>`).join('')).join('');
+                box.querySelectorAll('[data-do]').forEach(btn => {
+                    btn.style.cssText = 'padding: 0.35rem 0.7rem; min-height: 36px; font-size: 0.82rem;';
+                    const person = people.find(p => p.uid === btn.closest('[data-person]').dataset.person);
+                    btn.onclick = () => adminAction(btn.dataset.do, person, people);
+                });
+            }
+
+            async function claimAdmin() {
+                try { await window.mealAdmin.claim(); showToast('You are now the admin ✓'); }
+                catch (err) { showToast('Someone else may already be the admin'); }
+                renderAdmin();
+            }
+
+            async function adminAction(what, person, people) {
+                const others = people.some(p => p.uid !== person.uid && p.household === person.household);
+                const ask = {
+                    reset: `Email ${person.email} a link to choose a new password?`,
+                    block: `Block ${person.name}? They can't open the app until you allow them again. Their plan is kept.`,
+                    unblock: `Let ${person.name} use the app again?`,
+                    remove: `Remove ${person.name}? ${person.household === 'home' || others ? 'The plan they share is kept.' : 'Their meals, calendar, pantry and list are permanently deleted.'} This can't be undone.`
+                }[what];
+                if (!confirm(ask)) return;
+                try {
+                    if (what === 'reset') await window.mealAccount.resetPassword(person.email);
+                    else await window.mealAdmin[what](person, people);
+                    showToast({ reset: 'Reset email sent ✓', block: 'Blocked ✓', unblock: 'Allowed again ✓', remove: 'Removed ✓' }[what]);
+                } catch (err) {
+                    alert(friendlyAuthError(err));
+                }
+                if (what !== 'reset') renderAdmin();
             }
 
             // Called whenever the shared plan changes, here or on another device.
@@ -4679,23 +4950,24 @@
                         </div>
                     </div>
                     <div>
-                        <label for="authCreateCode">Family code</label>
-                        <input type="text" id="authCreateCode" required autocomplete="off" autocapitalize="off">
+                        <label for="authCreateCode">Invite code (optional)</label>
+                        <input type="text" id="authCreateCode" autocomplete="off" autocapitalize="characters">
+                        <div class="hint" style="margin: 0.3rem 0 0;">Only if someone at home gave you one to share their plan. Leave it blank to start your own.</div>
                     </div>
                     <button type="submit" class="primary" style="width: 100%; margin-top: 0.35rem; min-height: 44px; font-size: 0.98rem;">Create Account</button>
                 </form>
 
                 <form id="authJoinForm" class="form-group" style="display: none;" onsubmit="handleJoinHousehold(event)">
-                    <div class="hint">You're signed in. Enter the family code to open the shared plan.</div>
+                    <div class="hint">You're signed in. To share someone's plan, enter their invite code. Leave it blank to start your own.</div>
                     <div>
                         <label for="authJoinName">Your name</label>
                         <input type="text" id="authJoinName" maxlength="40" required autocomplete="given-name">
                     </div>
                     <div>
-                        <label for="authJoinCode">Family code</label>
-                        <input type="text" id="authJoinCode" required autocomplete="off" autocapitalize="off">
+                        <label for="authJoinCode">Invite code (optional)</label>
+                        <input type="text" id="authJoinCode" autocomplete="off" autocapitalize="characters">
                     </div>
-                    <button type="submit" class="primary" style="width: 100%; margin-top: 0.35rem; min-height: 44px; font-size: 0.98rem;">Join</button>
+                    <button type="submit" class="primary" style="width: 100%; margin-top: 0.35rem; min-height: 44px; font-size: 0.98rem;">Continue</button>
                     <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="window.mealAccount.signOut()">Use a different account</button>
                 </form>
             </div>
