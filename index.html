@@ -1828,7 +1828,9 @@
             let user = null;
             let household = null;   // id of the plan this account uses
             let deniedFor = null;
+            let deniedTimer = null;
             let signOutMessage = '';
+            let loginEnded = '';    // why Firebase ended this login, if it said so
             let listening = null;
             let ready = false;      // true once the server's copy has arrived
             let connected = false;
@@ -2076,15 +2078,45 @@
             }
 
             // The server refused this plan: blocked, removed, or moved to another household.
-            function onDenied() {
-                if (!user) return;
+            async function onDenied() {
+                const who = user;
+                if (!who) return;
+                clearTimeout(deniedTimer);
                 if (deniedFor === household) {
-                    localStorage.removeItem(SESSION_KEY);
-                    ui('openAuthGate', 'login', 'Could not open your plan. Please try again later.');
+                    // Still refused, though this account does belong to the plan. Stay logged in with the
+                    // copy saved here and try again shortly.
+                    deniedTimer = setTimeout(() => { if (user === who) { deniedFor = null; onUser(who); } }, 30000);
                     return;
                 }
                 deniedFor = household;
-                onUser(user);
+                await who.getIdToken(true).catch(() => {}); // the login pass may just be out of date
+                if (user === who) onUser(who);
+            }
+
+            // Each time the app opens, Firebase checks the saved login, and erases it if the check fails for
+            // any reason except no connection, even a brief fault on its side. So only these answers, which
+            // mean the login really has ended, are passed on. Anything else counts as no connection.
+            const LOGIN_ENDED = {
+                TOKEN_EXPIRED: 'Your password or account details changed, so please log in again.',
+                CREDENTIAL_TOO_OLD_LOGIN_AGAIN: 'Your password or account details changed, so please log in again.',
+                INVALID_ID_TOKEN: 'Your saved login stopped working. Please log in again.',
+                INVALID_REFRESH_TOKEN: 'Your saved login stopped working. Please log in again.',
+                USER_NOT_FOUND: 'This login no longer exists.',
+                USER_DISABLED: 'This login has been turned off.'
+            };
+
+            function protectLogin() {
+                const plainFetch = window.fetch.bind(window);
+                window.fetch = async function(input, init) {
+                    const res = await plainFetch(input, init);
+                    const url = String(input && input.url || input);
+                    if (res.ok || !/^https:\/\/(identitytoolkit\.googleapis\.com\/v1\/accounts:lookup|securetoken\.googleapis\.com\/v1\/token)\b/.test(url)) return res;
+                    const reply = await res.clone().json().catch(() => null);
+                    const code = String(reply && reply.error && reply.error.message || '').split(' : ')[0];
+                    if (!LOGIN_ENDED[code]) throw new TypeError('Login check unavailable: ' + res.status);
+                    loginEnded = LOGIN_ENDED[code];
+                    return res;
+                };
             }
 
             async function kickIfBlocked() {
@@ -2478,6 +2510,7 @@
                 hasUnsent: () => Object.keys(pendingUpdates()).length > 0,
                 signOut: async function() {
                     stopListening();
+                    localStorage.removeItem(SESSION_KEY); // logged out on purpose
                     await auth.signOut();
                     [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY, JOIN_KEY].forEach(k => localStorage.removeItem(k));
                 }
@@ -2558,6 +2591,8 @@
                 localStorage.setItem(HOUSEHOLD_KEY, target);
                 if (!loadDB().recipes.length) ui('showSplash'); // nothing saved here yet, so wait for the server
                 localStorage.setItem(SESSION_KEY, JSON.stringify({ uid: user.uid, name: name, email: user.email, household: target }));
+                // Ask the phone not to clear the saved login and plan when it runs low on space.
+                if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
                 ui('closeAuthGate');
                 ui('renderUserUI');
                 ui('onSharedDataChanged');
@@ -2570,9 +2605,11 @@
                 user = next;
                 if (!user) {
                     household = null;
+                    // Nobody tapped Log Out, so say what happened.
+                    const unexpected = readJSON(SESSION_KEY) ? loginEnded || 'This device lost its saved login. Please log in again.' : '';
                     localStorage.removeItem(SESSION_KEY);
-                    ui('openAuthGate', 'login', signOutMessage);
-                    signOutMessage = '';
+                    ui('openAuthGate', 'login', signOutMessage || unexpected);
+                    signOutMessage = loginEnded = '';
                     return;
                 }
                 const joinDetails = pendingJoin;
@@ -2627,6 +2664,7 @@
                     window.addEventListener('online', () => location.reload());
                     return;
                 }
+                protectLogin();
                 firebase.initializeApp(FIREBASE_CONFIG);
                 auth = firebase.auth();
                 firebase.database().ref('.info/connected').on('value', s => {
