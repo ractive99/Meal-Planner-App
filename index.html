@@ -1215,7 +1215,7 @@
         <meta name="apple-mobile-web-app-title" content="Meal Planner">
         <link rel="manifest" href="./manifest.json">
         <link rel="icon" type="image/svg+xml" href="./icon.svg">
-        <link rel="apple-touch-icon" href="./icon.svg">
+        <link rel="apple-touch-icon" href="./icon-180.png">
         <style>
             /* ---------- Starter meals ---------- */
             .starter-modal { display: flex; flex-direction: column; overflow: hidden; }
@@ -1544,13 +1544,19 @@
 
                     <div id="sharePlanBox" style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border);">
                         <strong style="font-size: 0.92rem;">🔗 Share this plan with someone at home</strong>
-                        <div class="hint">They create an account and enter your invite code. Friends who want their own plan don't need a code.</div>
+                        <div class="hint">Send them your invite. They create an account and then see and change the same plan as you.</div>
                         <div id="inviteCodeBox" style="display: none; font-size: 1.25rem; font-weight: 800; letter-spacing: 0.08em; margin: 0.5rem 0;"></div>
                         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem;">
                             <button type="button" id="inviteShowBtn" style="font-size: 0.84rem;" onclick="showInviteCode()">Show Invite Code</button>
                             <button type="button" id="inviteNewBtn" style="display: none; font-size: 0.84rem;" onclick="replaceInviteCode()">New Code</button>
                             <button type="button" style="font-size: 0.84rem;" onclick="switchHousehold()">Join Another Plan</button>
                         </div>
+                    </div>
+
+                    <div style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border);">
+                        <strong style="font-size: 0.92rem;">👋 Tell a friend about the app</strong>
+                        <div class="hint">They get their own separate plan. They can't see yours.</div>
+                        <button type="button" style="font-size: 0.84rem; margin-top: 0.5rem;" onclick="copyAppLink()">📋 Copy App Link</button>
                     </div>
                     
                     <div style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border); display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
@@ -1970,6 +1976,7 @@
             let pushing = false;
             let pushTimer = null;
             let pendingJoin = null;
+            let eraseDone = null;   // told whether logging in just erased a deleted account's login
             let confirmingEmail = false; // a new account waiting for its email link to be tapped
 
             function ui(name, ...args) {
@@ -2193,6 +2200,7 @@
                     if (first && !loadDB().recipes.length) offerLegacyData();
                     if (first) addSelfToHousehold();
                     if (first && localStorage.getItem(TOUR_KEY) === user.uid) ui('startTour');
+                    if (first) ui('offerInvite');
                 }, () => {
                     stopListening();
                     onDenied();
@@ -2254,6 +2262,13 @@
                 };
             }
 
+            function answerErase(erased) {
+                const answer = eraseDone;
+                eraseDone = null;
+                if (answer) answer(erased);
+                return Boolean(answer);
+            }
+
             async function kickIfBlocked() {
                 const who = user;
                 if (!who) return false;
@@ -2261,12 +2276,15 @@
                 const blocked = res.ok && await res.json();
                 if (!blocked || user !== who) return false;
                 signOutMessage = 'This account has been turned off. Ask the person who shared the app with you.';
+                let erased = false;
                 if (blocked.deleted) {
-                    signOutMessage = 'This account has been deleted.';
+                    signOutMessage = 'This account has been deleted. To start again, tap Create Account.';
                     // Only the person's own device can erase their login. If it refuses, the next login tries again.
-                    await who.delete().catch(() => {});
+                    erased = await who.delete().then(() => true, () => false);
                 }
+                if (erased && eraseDone) signOutMessage = ''; // a new account is about to be made
                 await window.mealAccount.signOut();
+                answerErase(erased);
                 return true;
             }
 
@@ -2572,8 +2590,24 @@
                 },
                 signIn: (email, password) => auth.signInWithEmailAndPassword(email, password),
                 create: function(email, password, name, code) {
-                    pendingJoin = { name: name, code: code };
-                    return auth.createUserWithEmailAndPassword(email, password).catch(e => { pendingJoin = null; throw e; });
+                    const make = () => {
+                        pendingJoin = { name: name, code: code };
+                        return auth.createUserWithEmailAndPassword(email, password);
+                    };
+                    return make().catch(async e => {
+                        pendingJoin = null;
+                        if (e.code !== 'auth/email-already-in-use') throw e;
+                        // They have a login already. With the right password, carry on with it.
+                        pendingJoin = { name: name, code: code };
+                        const again = new Promise(resolve => { eraseDone = resolve; });
+                        try { await auth.signInWithEmailAndPassword(email, password); }
+                        catch (err) {
+                            pendingJoin = eraseDone = null;
+                            throw /credential|wrong-password/.test(err.code || '') ? e : err;
+                        }
+                        // A login left over from a deleted account is erased as it is used, so start fresh.
+                        if (await again) await make();
+                    });
                 },
                 resetPassword: email => auth.sendPasswordResetEmail(email),
                 resendEmail: () => user.sendEmailVerification(),
@@ -2639,6 +2673,13 @@
                     enter(name, target);
                 },
                 loaded: () => ready,
+                // Whether this code opens a different plan from the one in use. A code that no longer works doesn't.
+                isOtherPlan: async function(code) {
+                    const clean = cleanCode(code);
+                    const res = clean && await api('invites/' + clean, 'GET');
+                    const plan = res && res.ok && await res.json();
+                    return Boolean(plan) && plan !== household;
+                },
                 tourSeen: () => localStorage.removeItem(TOUR_KEY),
                 isMe: id => Boolean(user) && user.uid === id,
                 ownsPlan: () => Boolean(user) && household === user.uid,
@@ -2771,8 +2812,10 @@
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const member = await res.json();
                     if (await kickIfBlocked()) return;
+                    answerErase(false);
                     if (user !== next) return;
                     if (member) {
+                        if (joinDetails && joinDetails.code) ui('rememberInvite', joinDetails.code);
                         const target = member.household || 'home';
                         // Accounts from before separate households: fill in the new details.
                         if (!member.household || member.email !== user.email) {
@@ -2798,10 +2841,11 @@
                     localStorage.removeItem(JOIN_KEY);
                     if (details) {
                         try { await window.mealAccount.join(details.name, details.code); return; }
-                        catch (e) { ui('openAuthGate', 'join', e.message); return; }
+                        catch (e) { ui('openAuthGate', 'join', e.message); ui('fillJoinForm', details); return; }
                     }
                     ui('openAuthGate', 'join');
                 } catch (e) {
+                    answerErase(false);
                     if (user !== next) return;
                     if (cached && cached.uid === user.uid) enter(cached.name, cached.household || 'home'); // offline: use the saved copy
                     else ui('openAuthGate', 'login', 'Could not reach the server. Check your connection and reopen the app.');
@@ -3441,9 +3485,41 @@
                 });
             }
 
+            // ---------- Invite links ----------
+            // An invite link ends in #join=CODE. The code is kept until this device is in that plan.
+            let linkCode = (location.hash.match(/^#join=([A-Za-z0-9-]{6,20})$/) || [])[1] || '';
+            if (linkCode) history.replaceState(null, '', location.pathname + location.search);
+            window.addEventListener('hashchange', () => { if (location.hash.startsWith('#join=')) location.reload(); });
+
+            function rememberInvite(code) { linkCode = code; }
+
+            async function offerInvite() {
+                const code = linkCode;
+                linkCode = '';
+                if (!code || !await window.mealAccount.isOtherPlan(code).catch(() => false)) return;
+                if (!confirm('You opened an invite to share someone\'s meal plan. Switch to their plan?'
+                    + (window.mealAccount.ownsPlan() ? ' Your own plan is kept, and you can come back to it later.' : ' You will need an invite code to come back to the plan you use now.'))) return;
+                for (let i = 0; i < 25 && window.mealAccount.hasUnsent(); i++) await new Promise(r => setTimeout(r, 200)); // just opened, so still sending
+                if (window.mealAccount.hasUnsent() && !confirm('Some changes on this device have not synced yet and will be lost. Continue?')) return;
+                try {
+                    await window.mealAccount.join(window.mealAccount.session().name, code);
+                    showToast('You now share their plan ✓');
+                } catch (err) {
+                    alert(friendlyAuthError(err));
+                }
+            }
+
             function openAuthGate(tab = 'login', message = '') {
                 hideTour();
+                if (linkCode && tab === 'login' && !message) tab = 'create';
                 switchAuthTab(tab);
+                if (linkCode) {
+                    document.getElementById('authCreateCode').value = linkCode;
+                    document.getElementById('authJoinCode').value = linkCode;
+                }
+                document.getElementById('authInvited').style.display = linkCode && tab !== 'verify' ? '' : 'none';
+                const onIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone;
+                document.getElementById('authIPhoneTip').style.display = onIPhone && (tab === 'login' || tab === 'create') ? '' : 'none';
                 showAuthError(message);
                 const gate = document.getElementById('authGateModal');
                 gate.classList.add('open');
@@ -3460,11 +3536,11 @@
 
             function friendlyAuthError(err) {
                 return {
-                    'auth/invalid-credential': 'That email or password is not right.',
+                    'auth/invalid-credential': 'That email or password is not right. New here? Tap Create Account.',
                     'auth/wrong-password': 'That email or password is not right.',
                     'auth/user-not-found': 'That email or password is not right.',
                     'auth/invalid-email': 'That email address does not look right.',
-                    'auth/email-already-in-use': 'That email already has an account. Use Log In.',
+                    'auth/email-already-in-use': 'That email already has an account with a different password. Tap Log In, or Forgot password there.',
                     'auth/weak-password': 'Choose a longer password (at least 8 characters).',
                     'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
                     'auth/network-request-failed': 'No internet connection.'
@@ -3491,6 +3567,12 @@
                 return submitAuth(e, () => window.mealAccount.create(
                     authValue('authCreateEmail').trim(), authValue('authCreatePassword'),
                     authValue('authCreateName').trim(), authValue('authCreateCode').trim()));
+            }
+
+            // Their name and code again, so a mistyped code can be fixed instead of starting over.
+            function fillJoinForm(details) {
+                document.getElementById('authJoinName').value = details.name || '';
+                document.getElementById('authJoinCode').value = details.code || '';
             }
 
             function handleJoinHousehold(e) {
@@ -3645,7 +3727,7 @@
             async function showInviteCode(replace) {
                 try {
                     if (inviteCode && !replace) {
-                        await navigator.clipboard.writeText(`Join my meal planner: ${location.origin}${location.pathname}\nCreate an account and enter this invite code: ${inviteCode}`);
+                        await navigator.clipboard.writeText(`Share our meal plan: ${appLink()}#join=${inviteCode}\nCreate an account there. If it asks for an invite code, it's ${inviteCode}`);
                         showToast('Invite copied. Paste it into a text ✓');
                         return;
                     }
@@ -3657,6 +3739,17 @@
                     document.getElementById('inviteShowBtn').textContent = '📋 Copy Invite';
                 } catch (err) {
                     showToast('Could not do that. Check your connection.');
+                }
+            }
+
+            const appLink = () => location.origin + location.pathname.replace(/index\.html$/, '');
+
+            async function copyAppLink() {
+                try {
+                    await navigator.clipboard.writeText(`Try this meal planner: ${appLink()}\nTap Create Account and leave the invite code blank to start your own plan.`);
+                    showToast('Link copied. Paste it into a text ✓');
+                } catch (err) {
+                    prompt('Copy this link:', appLink());
                 }
             }
 
@@ -6479,6 +6572,8 @@
                     <div class="hint" style="margin-top: 0.25rem;">One plan for the whole household</div>
                 </div>
 
+                <div id="authInvited" class="hint" style="display: none; text-align: center;">🔗 You've been invited to share a meal plan. Your invite code is filled in. Already have an account? Tap Log In.</div>
+
                 <div id="authTabs" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; margin-bottom: 1.1rem; background: var(--bg); padding: 0.3rem; border-radius: 12px; border: 1px solid var(--border);">
                     <button type="button" id="authTabLoginBtn" class="primary" style="min-height: 38px; font-size: 0.9rem; border: none;" onclick="switchAuthTab('login')">Log In</button>
                     <button type="button" id="authTabCreateBtn" style="min-height: 38px; font-size: 0.9rem; background: transparent; border: none;" onclick="switchAuthTab('create')">Create Account</button>
@@ -6550,6 +6645,8 @@
                     <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="window.mealAccount.signOut()">Use a different account</button>
                     <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="if (confirm('Delete this login for good?')) window.mealAccount.discardLogin()">Delete This Login</button>
                 </form>
+
+                <div id="authIPhoneTip" class="hint" style="display: none; margin: 1rem 0 0; padding-top: 0.85rem; border-top: 1px dashed var(--border);">📱 Want an app icon? Tap Share, then Add to Home Screen. Open the app from that icon and log in there, because it keeps its own login.</div>
             </div>
         </div>
 

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'meal-planner-offline-v56';
-const ASSETS = ['./index.html', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'meal-planner-offline-v57';
+const ASSETS = ['./index.html', './manifest.json', './icon.svg', './icon-180.png'];
 
 const SDK = ['app', 'auth', 'database'].map((n) => `https://www.gstatic.com/firebasejs/12.7.0/firebase-${n}-compat.js`);
 
