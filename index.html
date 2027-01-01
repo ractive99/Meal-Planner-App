@@ -910,6 +910,27 @@
                 margin: 0;
             }
 
+            /* Cooking mode */
+            #cookMode { display: none; position: fixed; inset: 0; z-index: 3000; background: var(--bg); color: var(--text); flex-direction: column; padding: calc(1rem + env(safe-area-inset-top)) 1.1rem calc(1rem + env(safe-area-inset-bottom)); }
+            #cookMode.open { display: flex; }
+            #cookMode > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; box-sizing: border-box; }
+            .cook-top { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; font-size: 1.05rem; overflow-wrap: anywhere; }
+            .cook-top button { flex: none; min-width: 48px; min-height: 48px; }
+            #cookCount { color: var(--muted); font-weight: 600; margin-top: 0.4rem; }
+            #cookBar { height: 6px; border-radius: 3px; background: var(--border); margin-top: 0.5rem; flex: none; }
+            #cookBar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+            #cookBody { flex: 1; min-height: 0; overflow-y: auto; padding: 1.2rem 0; }
+            #cookStep { font-size: 1.6rem; line-height: 1.45; font-weight: 600; overflow-wrap: anywhere; white-space: pre-line; }
+            #cookStep label { display: flex; align-items: center; gap: 0.8rem; font-size: 1.25rem; font-weight: 500; color: var(--text); padding: 0.45rem 0; margin: 0; }
+            #cookStep input { width: 26px; height: 26px; flex: none; accent-color: var(--accent); }
+            #cookStep label:has(input:checked) { opacity: 0.5; text-decoration: line-through; }
+            #cookIngBox { margin-top: 1.6rem; font-size: 1.05rem; line-height: 1.6; }
+            #cookIngBox summary { cursor: pointer; padding: 0.5rem 0; color: var(--muted); }
+            #cookAwake:empty { display: none; }
+            .cook-actions { display: flex; gap: 0.7rem; }
+            .cook-actions button { flex: 1; min-height: 60px; font-size: 1.15rem; }
+            #cookNext { flex: 2; }
+
             /* Modals & Toast */
             .quick-schedule-box {
                 background: var(--bg);
@@ -1224,6 +1245,9 @@
             .food-notice > div { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-top: 0.4rem; overflow-wrap: anywhere; }
             .food-notice > div:first-child { margin-top: 0; }
             .food-notice button { flex: none; min-height: 38px; padding: 0.3rem 0.8rem; font-size: 0.84rem; }
+            .food-notice > .food-idea { margin-left: 0.7rem; justify-content: flex-start; }
+            .food-idea > span { flex: 1; min-width: 0; font-weight: 600; }
+            .food-idea small { display: block; font-weight: 400; color: var(--muted); }
             .timer-btn { background: none; border: none; padding: 0.35rem 0; min-height: 32px; font-size: 0.78rem; font-weight: 600; color: var(--muted); text-align: left; text-decoration: underline; }
             .timer-btn.soon { color: #f59e0b; }
             #sharedTabs { display: flex; gap: 0.5rem; margin-bottom: 0.7rem; }
@@ -1332,7 +1356,7 @@
                 </div>
             </header>
 
-            <!-- Produce that is about to go bad, or was just taken out of the pantry -->
+            <!-- Food that is about to go bad, or was just taken out of the pantry -->
             <div id="foodNotices" aria-live="polite"></div>
 
             <!-- TAB 1: MENU (1W / 2W / 4W CALENDAR) -->
@@ -1455,7 +1479,7 @@
                         <div>
                             <h2>🧊 Pantry &amp; Freezer Inventory</h2>
                             <div class="hint" style="margin-bottom: 0;">
-                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and a meal's ingredients are used up when its planned day ends. Fresh produce gets a timer and is taken out after its last day.
+                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and a meal's ingredients are used up when its planned day ends. Fresh food gets a timer and is taken out after its last day.
                             </div>
                         </div>
                     </div>
@@ -1782,12 +1806,23 @@
                     <p class="recipe-steps-text" id="rcInstructions"></p>
                 </div>
 
+                <button type="button" class="surprise-btn" id="rcCookBtn" style="width: 100%; min-height: 48px; margin-bottom: 0.8rem;" onclick="startCooking()">👨‍🍳 Start Cooking</button>
                 <div class="modal-actions">
                     <button type="button" onclick="editFromRecipeCard()">✏️ Edit Recipe</button>
                     <button type="button" id="rcShareBtn" onclick="shareFromRecipeCard()">🤝 Share</button>
                     <button type="button" class="primary" onclick="closeRecipeCard()">Done</button>
                 </div>
             </div>
+        </div>
+
+        <!-- Cooking mode: one step at a time, in large text -->
+        <div id="cookMode" role="dialog" aria-modal="true" aria-labelledby="cookTitle">
+            <div class="cook-top"><strong id="cookTitle"></strong><button type="button" onclick="stopCooking()" aria-label="Close">✕</button></div>
+            <div id="cookCount"></div>
+            <div id="cookBar"><span></span></div>
+            <div id="cookBody"><div id="cookStep" aria-live="polite"></div><details id="cookIngBox"><summary>🥕 Ingredients</summary><ul></ul></details></div>
+            <div class="hint" id="cookAwake"></div>
+            <div class="cook-actions"><button type="button" id="cookBack" onclick="showCookStep(cookAt - 1)">Back</button><button type="button" class="primary" id="cookNext" onclick="cookNext()">Next</button></div>
         </div>
 
         <!-- Surprise Me Auto-Fill Modal -->
@@ -1809,7 +1844,7 @@
                     <h2 id="leftoverTitle"></h2>
                     <button type="button" onclick="closeLeftovers()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
                 </div>
-                <div class="hint">When will you eat them? Leftovers add nothing to the shopping list.</div>
+                <div class="hint">When will you eat them? Leftovers add nothing to the shopping list. <span id="leftoverKeep"></span></div>
                 <div id="leftoverAsBox" style="margin: 0.6rem 0 0.9rem;"></div>
                 <div id="leftoverDays"></div>
             </div>
@@ -2616,14 +2651,14 @@
                 delete meal.used;
             }
 
-            // ---------- Produce timers ----------
-            // Fresh produce has a last day in use_by, or 'none' if someone turned its timer off.
+            // ---------- Freshness timers ----------
+            // Fresh food has a last day in use_by, or 'none' if someone turned its timer off.
             const dayFrom = n => { const d = new Date(); return formatISO(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
 
             function setTimer(item, restart) {
                 if (item.use_by === 'none') return;
-                const life = Number(item.quantity) > 0 && produceLife(item.name);
-                if (!life || ((item.location || 'Freezer') === 'Freezer' && !life.neverFrozen)) { delete item.use_by; return; }
+                const life = Number(item.quantity) > 0 && shelfLife(item.name), where = item.location || 'Freezer';
+                if (!life || (life.fridgeOnly ? where !== 'Fridge' : where === 'Freezer' && !life.neverFrozen)) { delete item.use_by; return; }
                 if (restart || !item.use_by) item.use_by = dayFrom(life.days);
             }
 
@@ -2635,7 +2670,7 @@
                 produceTimer = setTimeout(checkProduce, 2500);
             }
 
-            // Gives timers to produce that has none yet, and takes out what is past its last day. Each
+            // Gives timers to fresh food that has none yet, and takes out what is past its last day. Each
             // removal is noted in "spoiled" under the item's own id, so two phones doing it make one note.
             function checkProduce() {
                 const db = loadDB();
@@ -3328,8 +3363,23 @@
                     });
                     pool = shuffled(pool).sort(function(a, b) { return (lastUsed[a.id] || '').localeCompare(lastUsed[b.id] || ''); });
                     pool = shuffled(pool.slice(0, emptyDates.length * 2));
+                    // Food about to go bad comes first: a meal that uses it, on the first open day before its last one.
+                    const useUp = {};
+                    db.pantry.filter(function(x) { return x.use_by && x.use_by !== 'none' && Number(x.quantity) > 0 && x.use_by >= isoLocal(now) && x.use_by <= dayFrom(3); })
+                        .sort(function(a, b) { return a.use_by.localeCompare(b.use_by); }).forEach(function(food) {
+                            const uses = function(r) { return r && usesFood(r.ingredients, false, food.name); };
+                            const inTime = planned.filter(function(p) { return p.plan_date >= isoLocal(now) && p.plan_date <= food.use_by && !p.leftover_of; })
+                                .map(function(p) { return db.recipes.find(function(x) { return Number(x.id) === Number(p.recipe_id); }); }).concat(Object.values(useUp));
+                            if (inTime.some(uses)) return;
+                            const day = emptyDates.find(function(d) { return !useUp[d] && d <= food.use_by; });
+                            const meal = shuffled(candidates.filter(function(r) { return uses(r) && !inTime.includes(r); }))
+                                .sort(function(a, b) { return (lastUsed[a.id] || '').localeCompare(lastUsed[b.id] || ''); })[0];
+                            if (day && meal) useUp[day] = meal;
+                        });
+                    const others = pool.filter(function(r) { return !Object.values(useUp).includes(r); });
+                    if (others.length) pool = others;
                     emptyDates.forEach(function(d, i) {
-                        const pick = pool[i % pool.length];
+                        const pick = useUp[d] || pool[i % pool.length];
                         const planId = newId();
                         db.plan.push({
                             id: planId,
@@ -3370,7 +3420,9 @@
                     if (!note) return jsonResp({ detail: 'Not found' }, 404);
                     db.spoiled = db.spoiled.filter(function(x) { return x !== note; });
                     if (!db.pantry.some(function(x) { return String(x.id) === String(note.id); })) {
-                        db.pantry.push({ id: note.id, user_id: 1, name: note.name, quantity: note.quantity, unit: '', location: note.location, use_by: dayFrom(2), restored: newId() });
+                        db.pantry.push({ id: note.id, user_id: 1, name: note.name, quantity: note.quantity, unit: '', location: body.freeze ? 'Freezer' : note.location, restored: newId() });
+                        const back = db.pantry[db.pantry.length - 1];
+                        if (!body.freeze) back.use_by = dayFrom(2);
                     }
                     saveDB(db);
                     return jsonResp({ status: 'restored' }, 200);
@@ -4427,10 +4479,12 @@
                     + `<div class="hint" style="margin: 0.45rem 0 0;">Turning them into a different meal? In that meal's ingredients, write <strong>Leftover</strong> first, like "Leftover ${escapeHTML(meal.name)}, Bread". If you sometimes make it without leftovers, write "${escapeHTML(meal.name)} or Leftover ${escapeHTML(meal.name)}". ${madeFrom.length ? '' : 'Then you can pick it here.'}</div>`;
                 const [y, m, d] = meal.plan_date.split('-').map(Number), now = new Date();
                 const first = new Date(Math.max(new Date(y, m - 1, d + 1), new Date(now.getFullYear(), now.getMonth(), now.getDate())));
+                const keeps = formatISO(new Date(y, m - 1, d + 4));
+                document.getElementById('leftoverKeep').textContent = `Leftovers keep about 4 days in the fridge, so eat these by ${formatFriendlyDate(keeps)}.`;
                 document.getElementById('leftoverDays').innerHTML = [0, 1, 2, 3].map(i => {
                     const iso = formatISO(new Date(first.getFullYear(), first.getMonth(), first.getDate() + i));
                     const planned = allPlanItems.filter(p => p.plan_date === iso && ['lunch', 'dinner'].includes(p.slot)).map(p => p.name);
-                    return `<div class="leftover-day"><span>${formatFriendlyDate(iso)}<small>${escapeHTML(planned.join(', ') || 'Nothing planned')}</small></span>
+                    return `<div class="leftover-day"><span>${formatFriendlyDate(iso)}<small>${iso > keeps ? '⚠️ Too old by then. ' : ''}${escapeHTML(planned.join(', ') || 'Nothing planned')}</small></span>
                         ${['lunch', 'dinner'].map(slot => `<button type="button" class="slot-${slot}" onclick="addLeftovers(${planItemId}, '${iso}', '${slot}')">${CATEGORY_LABELS[slot]}</button>`).join('')}</div>`;
                 }).join('');
                 document.getElementById('leftoverModal').classList.add('open');
@@ -5129,11 +5183,33 @@
                 return names.split(', ').map(n => ({ days: Number(days), neverFrozen: n[0] === '!', rx: new RegExp(`\\b${n.replace('!', '')}(e?s)?\\b`) }));
             });
 
-            // Null for anything that isn't fresh produce.
-            function produceLife(name) {
-                if (isLeftover(name) || getGroceryAisle(name) !== '🥬 Produce') return null;
+            // Things kept in the fridge. Meat is from the FoodSafety.gov cold storage chart; dairy is a typical
+            // week or two once opened. Hard cheese and butter keep for months, so they have no timer.
+            const MEAT_DAYS = [
+                [7, 'bacon|hot ?dogs?|franks?|wieners?|weiners?|kielbasa|keilbasa|smoked sausage|summer sausage|pepperoni|salami'],
+                [3, 'deli|lunch ?meat|sandwich meat|bologna|pastrami|rotisserie|cooked|pulled|shredded|ham|meatballs?'],
+                [2, 'ground|hamburgers?|burgers?|patty|patties|chicken|turkey|sausages?|brats?|bratwursts?|chorizo|andouille|fish|salmon|tilapia|cod|tuna|catfish|walleye|pollock|shrimp|scallops?|crab|lobster'],
+                [3, '']
+            ];
+            const DAIRY_DAYS = [
+                [14, 'sour cream|cream cheese'],
+                [10, 'yogurt'],
+                [4, 'salad'],
+                [7, 'milk|buttermilk|cream|creamer|half (and|&) half|cottage cheese|ricotta|hummus|dip|guacamole|egg rolls?'],
+                [5, 'tofu'],
+                [28, 'eggs?']
+            ];
+
+            // How long something stays good, or null for what keeps a long time.
+            function shelfLife(name) {
                 const s = name.toLowerCase().replace(/ñ/g, 'n').replace(/-/g, ' ');
-                return PRODUCE_DAYS.find(p => p.rx.test(s)) || { days: 7, neverFrozen: false };
+                if (isLeftover(name)) return { days: 4, fridgeOnly: true, freezes: true };
+                const aisle = getGroceryAisle(name);
+                const look = list => list.find(([, words]) => !words || new RegExp(`\\b(${words})\\b`).test(s));
+                if (aisle === '🥬 Produce') return PRODUCE_DAYS.find(p => p.rx.test(s)) || { days: 7, neverFrozen: false };
+                if (aisle === '🥩 Meat & Seafood') return { days: look(MEAT_DAYS)[0], fridgeOnly: true, freezes: true };
+                const dairy = aisle === '🧀 Dairy & Refrigerated' && look(DAIRY_DAYS);
+                return dairy ? { days: dairy[0], fridgeOnly: true } : null;
             }
 
             const daysLeft = iso => Math.round((parseISOLocal(iso) - parseISOLocal(formatISO(new Date()))) / 86400000);
@@ -5149,7 +5225,7 @@
             async function editTimer(id) {
                 const item = pantryItems.find(p => Number(p.id) === id);
                 if (!item) return;
-                const now = item.use_by === 'none' ? (produceLife(item.name) || { days: 7 }).days : Math.max(0, daysLeft(item.use_by));
+                const now = item.use_by === 'none' ? (shelfLife(item.name) || { days: 7 }).days : Math.max(0, daysLeft(item.use_by));
                 const typed = prompt(`How many more days is ${item.name} good for? Type 0 for no timer.`, String(now || 1));
                 if (typed === null) return;
                 const days = Number(typed.trim() || NaN);
@@ -5168,16 +5244,46 @@
                 let seen = [];
                 try { seen = JSON.parse(localStorage.getItem(NOTICES_KEY)) || []; } catch (e) {}
                 const soon = pantryItems.filter(p => p.use_by && p.use_by !== 'none' && Number(p.quantity) > 0 && daysLeft(p.use_by) < 2)
-                    .map(p => ({ key: `soon:${p.id}:${p.use_by}:${daysLeft(p.use_by)}`, name: p.name, left: daysLeft(p.use_by) })).filter(n => !seen.includes(n.key));
+                    .map(p => ({ key: `soon:${p.id}:${p.use_by}:${daysLeft(p.use_by)}`, id: p.id, name: p.name, left: daysLeft(p.use_by) })).filter(n => !seen.includes(n.key));
                 const gone = spoiledItems.map(x => ({ key: `gone:${x.id}:${x.on}`, id: x.id, name: x.name, quantity: x.quantity })).filter(n => !seen.includes(n.key));
                 shownNotices = { soon: soon.map(n => n.key), gone: gone.map(n => n.key) };
                 box.innerHTML = (soon.length ? `
                     <div class="food-notice" role="status"><div><strong>⏰ Use these soon</strong><button type="button" onclick="dismissNotices('soon')">OK</button></div>
-                        ${soon.sort((a, b) => a.left - b.left).map(n => `<div><span>${escapeHTML(n.name)}: ${n.left < 0 ? 'past its last day' : `last day is ${n.left ? 'tomorrow' : 'today'}`}</span></div>`).join('')}
+                        ${soon.sort((a, b) => a.left - b.left).map(n => `<div><span>${escapeHTML(n.name)}: ${n.left < 0 ? 'past its last day' : `last day is ${n.left ? 'tomorrow' : 'today'}`}</span>
+                            ${(shelfLife(n.name) || {}).freezes && n.left >= 0 ? `<button type="button" onclick="changePantryLocation(${Number(n.id)}, 'Freezer')">I Froze It</button>` : ''}</div>
+                            ${ideasHTML(n, soon.length > 2 ? 1 : 2)}`).join('')}
                     </div>` : '') + (gone.length ? `
                     <div class="food-notice" role="status"><div><strong>🗑️ Taken out of your pantry</strong><button type="button" onclick="dismissNotices('gone')">OK</button></div>
-                        ${gone.map(n => `<div><span>${escapeHTML(n.name)} (${Number(n.quantity)}) passed its last day</span><button type="button" onclick="putBackSpoiled(${Number(n.id)})">Still Good</button></div>`).join('')}
+                        ${gone.map(n => { const freeze = Boolean((shelfLife(n.name) || {}).freezes); return `<div><span>${escapeHTML(n.name)} (${Number(n.quantity)}) passed its last day</span><button type="button" onclick="putBackSpoiled(${Number(n.id)}, ${freeze})">${freeze ? 'I Froze It' : 'Still Good'}</button></div>`; }).join('')}
                     </div>` : '');
+            }
+
+            const usesFood = (ingredients, usingLeftovers, name) =>
+                parseIngredients(ingredients, usingLeftovers).some(ing => keysFor(ing.key).includes(itemKey(name)));
+
+            // Meals from the library that would use something up, unless one is planned in time already.
+            function ideasHTML(food, most) {
+                if (food.left < 0) return '';
+                const day = n => { const d = new Date(); return formatISO(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+                const planned = allPlanItems.filter(p => p.plan_date >= day(0) && p.plan_date <= day(food.left));
+                const using = planned.find(p => !p.leftover_of && usesFood(p.ingredients, p.from_leftovers, food.name));
+                if (using) return `<div class="food-idea"><small>✓ ${escapeHTML(using.name)} uses it ${using.plan_date === day(0) ? 'today' : 'tomorrow'}</small></div>`;
+                const last = {};
+                allPlanItems.forEach(p => { if (p.plan_date > (last[p.id] || '')) last[p.id] = p.plan_date; });
+                const ideas = recipes.filter(x => x.category !== 'eating_out' && !leftoversIn(x.ingredients, true).length && !planned.some(p => p.id === x.id) && usesFood(x.ingredients, false, food.name))
+                    .map(x => ({ x, side: ['side', 'snack'].includes(x.category) ? 1 : 0, missing: getRecipePantryStatus(x).missing }))
+                    .sort((a, b) => a.side - b.side || a.missing - b.missing || (last[a.x.id] || '').localeCompare(last[b.x.id] || '')).slice(0, most);
+                return ideas.map(({ x, missing }) => `<div class="food-idea"><span>${escapeHTML(x.name)}<small>${missing ? `${missing} thing${missing === 1 ? '' : 's'} to buy` : 'You have everything'}</small></span>
+                    ${food.left ? [0, 1].map(n => `<button type="button" onclick="planIdea(${Number(x.id)}, '${day(n)}')">${n ? 'Tomorrow' : 'Today'}</button>`).join('') : `<button type="button" onclick="planIdea(${Number(x.id)}, '${day(0)}')">Today</button>`}</div>`).join('');
+            }
+
+            async function planIdea(recipeId, iso) {
+                const recipe = recipes.find(x => x.id === recipeId);
+                if (!recipe) return;
+                document.querySelectorAll('.food-idea button').forEach(b => { b.disabled = true; }); // a double tap must not add it twice
+                await window.offlineApiFetch(`/api/plan?user_id=${currentUserId}`, { method: 'POST', body: JSON.stringify({ recipe_id: recipe.id, plan_date: iso }) });
+                await loadAll();
+                showToast(`${recipe.name} added to ${formatFriendlyDate(iso)} ✓`);
             }
 
             function dismissNotices(kind) {
@@ -5187,10 +5293,10 @@
                 renderFoodNotices();
             }
 
-            async function putBackSpoiled(id) {
-                const res = await window.offlineApiFetch(`/api/spoiled/${id}/restore`, { method: 'POST', body: '{}' });
+            async function putBackSpoiled(id, freeze) {
+                const res = await window.offlineApiFetch(`/api/spoiled/${id}/restore`, { method: 'POST', body: JSON.stringify({ freeze: Boolean(freeze) }) });
                 await loadAll();
-                showToast(res.ok ? 'Put back for 2 more days ✓' : 'Someone already put that back');
+                showToast(res.ok ? freeze ? 'Moved to Freezer ✓' : 'Put back for 2 more days ✓' : 'Someone already put that back');
             }
 
             // An amount as people type it: 2, 1.5, .5, 1/2 or 1 1/2.
@@ -6662,10 +6768,96 @@
                 }
 
                 const stepsText = (recipe.instructions || '').trim();
+                document.getElementById('rcCookBtn').style.display = stepsText ? '' : 'none';
                 document.getElementById('rcInstructions').textContent = stepsText || 'No recipe steps added yet. Tap "Edit Recipe" below to paste or write your cooking instructions!';
 
                 document.getElementById('recipeCardModal').classList.add('open');
             }
+
+            // ---------- Cooking mode ----------
+            let cookSteps = [];
+            let cookIngredients = [];
+            let cookAt = 0;
+            let cookLock = null;
+
+            // One step for each line. Text written as a single block is split at its numbers or sentences.
+            function recipeSteps(text) {
+                let lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                if (lines.length === 1) lines = lines[0].replace(/\s+(?=\d{1,2}[.)]\s+[A-Z])/g, '\n').split('\n');
+                if (lines.length === 1 && lines[0].length > 140) lines = lines[0].replace(/([.!?])\s+(?=[A-Z])/g, '$1\n').split('\n');
+                const steps = [];
+                let heading = '';
+                lines.forEach(line => {
+                    const step = line.replace(/^(?:[•●▪*–—-]\s*)?(?:step\s*\d{1,2}\b\s*[.:)–—-]?\s*|\d{1,2}[.)]\s+)?/i, '').trim();
+                    if (!step) return; // "Step 1" on a line of its own
+                    if (/:$/.test(step) && step.length < 50) { heading = step; return; } // "For the sauce:"
+                    steps.push(heading ? `${heading}\n${step}` : step);
+                    heading = '';
+                });
+                return steps;
+            }
+
+            function startCooking() {
+                const recipe = recipes.find(x => x.id === activeRecipeCardId);
+                if (!recipe) return;
+                closeRecipeCard();
+                cookIngredients = (recipe.ingredients || '').split(',').map(x => x.trim()).filter(Boolean);
+                cookSteps = (cookIngredients.length ? [null] : []).concat(recipeSteps(recipe.instructions)); // null is the ingredients page
+                document.getElementById('cookTitle').textContent = recipe.name;
+                document.querySelector('#cookIngBox ul').innerHTML = cookIngredients.map(x => `<li>${escapeHTML(x)}</li>`).join('');
+                document.getElementById('cookIngBox').open = false;
+                document.getElementById('cookMode').classList.add('open');
+                document.body.style.overflow = 'hidden';
+                showCookStep(0);
+                keepAwake();
+            }
+
+            function showCookStep(i) {
+                cookAt = Math.max(0, Math.min(cookSteps.length - 1, i));
+                const step = cookSteps[cookAt], extra = cookSteps[0] === null ? 1 : 0, total = cookSteps.length - extra;
+                document.getElementById('cookCount').textContent = step === null ? 'Before you start' : `Step ${cookAt + 1 - extra} of ${total}`;
+                document.querySelector('#cookBar span').style.width = `${(cookAt + 1) / cookSteps.length * 100}%`;
+                const box = document.getElementById('cookStep');
+                if (step === null) box.innerHTML = 'Get these out:' + cookIngredients.map(x => `<label><input type="checkbox"><span>${escapeHTML(x)}</span></label>`).join('');
+                else box.textContent = step;
+                document.getElementById('cookIngBox').style.display = step === null || !cookIngredients.length ? 'none' : '';
+                document.getElementById('cookBody').scrollTop = 0;
+                document.getElementById('cookBack').disabled = !cookAt;
+                document.getElementById('cookNext').textContent = cookAt === cookSteps.length - 1 ? 'Done' : 'Next';
+            }
+
+            function cookNext() {
+                if (cookAt === cookSteps.length - 1) stopCooking(); else showCookStep(cookAt + 1);
+            }
+
+            const cooking = () => document.getElementById('cookMode').classList.contains('open');
+
+            // The phone drops this whenever the app is left, so it is asked for again on coming back.
+            async function keepAwake() {
+                let held = false;
+                try {
+                    if (cookLock && !cookLock.released) return;
+                    cookLock = await navigator.wakeLock.request('screen');
+                    held = true;
+                    if (!cooking()) { cookLock.release(); return; } // closed meanwhile
+                } catch (e) {}
+                document.getElementById('cookAwake').textContent = held ? '' : 'This device may still turn its screen off.';
+            }
+
+            function stopCooking() {
+                document.getElementById('cookMode').classList.remove('open');
+                document.body.style.overflow = '';
+                if (cookLock) cookLock.release().catch(() => {});
+                cookLock = null;
+            }
+
+            document.addEventListener('visibilitychange', () => { if (!document.hidden && cooking()) keepAwake(); });
+            document.addEventListener('keydown', e => {
+                if (!cooking()) return;
+                if (e.key === 'Escape') stopCooking();
+                else if (e.key === 'ArrowRight') cookNext();
+                else if (e.key === 'ArrowLeft') showCookStep(cookAt - 1);
+            });
 
             function openRecipeCardFromEdit() {
                 const id = parseInt(document.getElementById('editId').value);
@@ -7216,7 +7408,7 @@
                   tips: ['Untick anything you don\'t need to buy.', 'Nothing is saved until you check it and tap + Add to Library.'] },
                 { tab: 'meals', show: ['#rNotes', '#rInstructions'], title: 'Add notes and the recipe',
                   text: 'Both are optional. Notes are good for reminders, like "Thaw chicken in the morning".',
-                  tips: ['To cook from a recipe, tap the meal, then Open Recipe Card.'] },
+                  tips: ['To cook from a recipe, tap the meal, then Open Recipe Card, then Start Cooking.'] },
                 { tab: 'meals', show: ['.library-tools'], title: 'Find a meal',
                   text: 'Your meals are saved on this screen. Search for one, or use the buttons just above to filter them.',
                   tips: ['Can Make Now shows meals you already have everything for.', 'Tap a meal to change it or put it on a day.'] },
@@ -7231,7 +7423,7 @@
                   tips: ['Part amounts work too, like Butter: 1/2.', 'Use the same name as in your meals. Egg and Eggs count as the same.'] },
                 { tab: 'pantry', show: ['#pantryFilterBar', '#pantrySearch'], title: 'Keep track of your stock',
                   text: 'Your items are listed here from A to Z. Tap + or − to change an amount, or ✏️ to type one.',
-                  tips: ['When a planned day ends, that meal\'s ingredients are taken off for you.', 'Fresh produce has a timer. You are told the day before it runs out, and it is taken out after its last day.'] },
+                  tips: ['When a planned day ends, that meal\'s ingredients are taken off for you.', 'Produce, and meat and milk in the fridge, have a timer. You are told the day before it runs out, with meal ideas to use it up.'] },
                 { tab: 'list', show: ['#shoppingListTitle', '#shoppingSubtitle', '.shopping-actions'], title: 'Your shopping list writes itself',
                   text: 'It shows what your planned meals still need. Check things off as you shop.',
                   tips: ['At home, tap Move Checked to Pantry to put it all away.', 'Text List sends it to whoever is at the store.'] },
