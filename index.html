@@ -4442,7 +4442,7 @@
 
             function setFilter(cat, btn) {
                 currentFilter = cat;
-                document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('#filterBar .filter-btn').forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
                 renderPills();
             }
@@ -5844,14 +5844,18 @@
                 showToast(`Cleared ${checkedCount} checked item${checkedCount === 1 ? '' : 's'} ✓`);
             }
 
+            // Goes by the shopping list section, so "chicken broth" goes in the cupboard and "chicken" in the freezer.
             function guessPantryLocation(label) {
                 const s = (label || '').toLowerCase();
-                const has = (arr) => arr.some(w => s.includes(w));
-                if (has(['frozen', 'ice cream', 'fries', 'tater tot', 'waffle', 'nugget', 'pizza', 'reames', 'chicken', 'beef', 'hamburger', 'steak', 'pork', 'bacon', 'sausage', 'kielbasa', 'keilbasa', 'turkey', 'ham', 'meatball', 'shrimp', 'salmon', 'fish', 'tuna', 'roast', 'brisket', 'stew meat'])) {
-                    return 'Freezer';
+                const aisle = getGroceryAisle(s);
+                if (aisle === '❄️ Frozen') return 'Freezer';
+                if (aisle === '🥩 Meat & Seafood') {
+                    return /\b(hot ?dogs?|deli|lunch ?meats?|salami|bologna|pepperoni|pastrami)\b/.test(s) ? 'Fridge' : 'Freezer';
                 }
-                if (has(['milk', 'cheese', 'cheddar', 'mozzarella', 'parmesan', 'butter', 'sour cream', 'cream cheese', 'heavy cream', 'half and half', 'yogurt', 'egg', 'biscuit', 'crescent', 'cressent', 'dough', 'hummus', 'dip', 'hot dog', 'lettuce', 'spinach', 'broccoli', 'carrot', 'celery', 'cucumber', 'zucchini', 'mushroom', 'avocado', 'berry', 'berries', 'strawberry', 'grape', 'cilantro', 'parsley', 'asparagus', 'green bean'])) {
-                    return 'Fridge';
+                if (aisle === '🧀 Dairy & Refrigerated') return 'Fridge';
+                if (aisle === '🥬 Produce') {
+                    if (/\b(green onions?|salad)\b/.test(s)) return 'Fridge';
+                    return /\b(potato(es)?|yams?|onions?|shallots?|garlic|bananas?|tomato(es)?|butternut|acorn|spaghetti squash)\b/.test(s) ? 'Pantry' : 'Fridge';
                 }
                 return 'Pantry';
             }
@@ -6298,7 +6302,7 @@
                 const sold = priceGuideFor(choicesIn(name)[0]).sold;
                 const raw = prompt(`What does ${name} cost${!sold ? '' : sold === 'each' ? ' for one' : ` per ${sold}`}? ($)`, Number(currentUnitPrice || 0).toFixed(2));
                 if (raw === null) return;
-                const parsed = parseFloat(raw.replace(/[^0-9.]/g, ''));
+                const parsed = parseFloat(raw.replace(/[^0-9.-]/g, ''));
                 if (isNaN(parsed) || parsed < 0) {
                     showToast('Enter a valid dollar amount');
                     return;
@@ -6672,12 +6676,14 @@
 
             async function saveEditedRecipe(e) {
                 e.preventDefault();
+                const name = document.getElementById('editName').value.trim();
+                if (!name) { showToast('Give the meal a name first'); return; }
                 const id = document.getElementById('editId').value;
                 await window.offlineApiFetch(`/api/recipes/${id}`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        name: document.getElementById('editName').value,
+                        name,
                         category: document.getElementById('editCategory').value,
                         kid_friendly: document.getElementById('editKidFriendly').checked,
                         on_hand: document.getElementById('editOnHand').checked,
@@ -6709,11 +6715,13 @@
 
             async function addRecipe(e) {
                 e.preventDefault();
+                const name = document.getElementById('rName').value.trim();
+                if (!name) { showToast('Give the meal a name first'); return; }
                 await window.offlineApiFetch(`/api/recipes?user_id=${currentUserId}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        name: document.getElementById('rName').value,
+                        name,
                         category: document.getElementById('rCategory').value,
                         kid_friendly: document.getElementById('rKidFriendly').checked,
                         on_hand: document.getElementById('rOnHand').checked,
