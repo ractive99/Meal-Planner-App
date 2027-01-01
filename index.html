@@ -972,6 +972,9 @@
                 z-index: 200;
             }
             .toast.show { opacity: 1; }
+            .toast.has-undo { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; text-align: left; overflow-wrap: anywhere; background: #15803d; }
+            .toast.show.has-undo { pointer-events: auto; }
+            .toast button { flex: none; min-height: 40px; background: #fff; border-color: #fff; color: #14532d; font-weight: 700; }
 
             @media (max-width: 820px) {
                 body { padding: 0.85rem 0.85rem 5.5rem 0.85rem; }
@@ -1203,6 +1206,15 @@
         <link rel="icon" type="image/svg+xml" href="./icon.svg">
         <link rel="apple-touch-icon" href="./icon.svg">
         <style>
+            /* ---------- Starter meals ---------- */
+            .starter-modal { display: flex; flex-direction: column; overflow: hidden; }
+            #starterList { overflow-y: auto; min-height: 0; margin: 0.4rem 0 0.9rem; }
+            #starterList h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
+            #starterList .checkbox-row { margin-bottom: 0.45rem; }
+            #starterList small { display: block; margin-top: 0.1rem; font-size: 0.8rem; color: var(--muted); }
+            #starterAddBtn { flex: none; width: 100%; min-height: 46px; }
+            #starterAddBtn:disabled { opacity: 0.55; cursor: default; }
+
             /* ---------- Guided tour ---------- */
             #tour { position: fixed; inset: 0; z-index: 5000; display: none; touch-action: none; }
             #tour.open { display: block; }
@@ -1356,6 +1368,7 @@
                 <div class="panel-box">
                     <h2>➕ Add New Item</h2>
                     <div class="hint">Add a breakfast, lunch, dinner, side, snack, family meal or eating out option.</div>
+                    <button type="button" id="starterBtn" class="surprise-btn" style="width: 100%; margin: 0.6rem 0 0.9rem; min-height: 44px;" onclick="openStarterMeals()">🍽️ Pick from Starter Meals</button>
                     <form class="form-group" onsubmit="addRecipe(event)">
                         <div>
                             <label>Category / Color *</label>
@@ -1777,6 +1790,19 @@
             </div>
         </div>
 
+        <!-- Starter meals: common meals to add in one go -->
+        <div class="modal-backdrop" id="starterModal" onclick="if (event.target === this) closeStarterMeals()">
+            <div class="modal starter-modal" role="dialog" aria-modal="true" aria-labelledby="starterTitle">
+                <div class="modal-header">
+                    <h2 id="starterTitle">🍽️ Starter Meals</h2>
+                    <button type="button" onclick="closeStarterMeals()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
+                </div>
+                <div class="hint">Tick the meals you make. You can change their ingredients later.</div>
+                <div id="starterList" onchange="countStarterMeals()"></div>
+                <button type="button" class="primary" id="starterAddBtn" onclick="addStarterMeals()"></button>
+            </div>
+        </div>
+
         <!-- Guided tour: shown once to new accounts, and any time from Settings -->
         <div id="tour">
             <svg id="tourShade" aria-hidden="true"><path class="dim"></path><path class="ring"></path></svg>
@@ -1793,7 +1819,7 @@
             </div>
         </div>
 
-        <div class="toast" id="toast">Synced to Home Assistant</div>
+        <div class="toast" id="toast" role="status"></div>
 
         
         <script crossorigin="anonymous" src="https://www.gstatic.com/firebasejs/12.7.0/firebase-app-compat.js"></script>
@@ -1952,7 +1978,8 @@
                         // Leftovers of a record deleted while another phone changed it have no id: they are not shown, and get deleted.
                         const theirs = remote[id] && remote[id].id ? remote[id] : undefined;
                         let keep;
-                        if (c === 'pantry' && known[id] && local[id]) {
+                        const broughtBack = local[id] && known[id] && local[id].restored !== known[id].restored; // Undo, not sent yet
+                        if (c === 'pantry' && known[id] && local[id] && !broughtBack) {
                             keep = theirs && mergePantryItem(local[id], known[id], theirs, base._sent);
                         } else {
                             const unsent = canon(local[id]) !== canon(known[id]);
@@ -1976,7 +2003,7 @@
                 Object.entries(updates).forEach(([path, rec]) => {
                     const id = path.slice(path.indexOf('/') + 1);
                     const known = path.startsWith('pantry/') && (base.pantry || {})[id];
-                    if (!rec || !known || !known.id) {
+                    if (!rec || !known || !known.id || rec.restored !== known.restored) {
                         wire[path] = rec && rec.seen ? Object.assign({}, rec, { seen: null }) : rec;
                         return;
                     }
@@ -2314,7 +2341,7 @@
                 parseIngredients(recipe && recipe.ingredients).forEach(ing => {
                     let left = ing.qty;
                     // The same item can be in more than one place, such as freezer and fridge.
-                    db.pantry.filter(x => (x.name || '').trim().toLowerCase() === ing.key).forEach(item => {
+                    db.pantry.filter(x => itemKey(x.name) === ing.key).forEach(item => {
                         const amount = Math.min(left, Number(item.quantity) || 0);
                         if (amount <= 0) return;
                         left = roundQty(left - amount);
@@ -2445,9 +2472,18 @@
                 // (cleared ones only until their week ends).
                 const entry = r => [r.key, typeof r.plans === 'string'
                     ? new Map(r.plans.split(',').map(s => s.split(':')).map(([id, qty]) => [Number(id), Number(qty || 1)])) : null];
+                // Records saved before names were matched loosely can hold both "egg" and "eggs".
+                const joined = list => {
+                    const out = new Map();
+                    list.forEach(([name, plans]) => {
+                        const key = itemKey(name), seen = out.get(key);
+                        out.set(key, !out.has(key) ? plans : seen && plans ? new Map([...seen, ...plans]) : null);
+                    });
+                    return [...out];
+                };
                 return {
-                    checked: db.grocery_checked.map(entry),
-                    cleared: db.grocery_cleared.filter(r => typeof r.plans === 'string' || r.week === week).map(entry)
+                    checked: joined(db.grocery_checked.map(entry)),
+                    cleared: joined(db.grocery_cleared.filter(r => typeof r.plans === 'string' || r.week === week).map(entry))
                 };
             };
 
@@ -2960,10 +2996,11 @@
                 if (mPlanDel && method === 'DELETE') {
                     const pid = Number(mPlanDel[1]);
                     const removed = db.plan.find(function(p) { return Number(p.id) === pid; });
+                    // Also forgets that it was cooked, so if it's brought back its ingredients are used up again.
                     if (removed) returnIngredients(db, removed);
                     db.plan = db.plan.filter(function(p) { return Number(p.id) !== pid; });
                     saveDB(db);
-                    return jsonResp({ status: 'removed' }, 200);
+                    return jsonResp({ status: 'removed', removed: removed }, 200);
                 }
 
                 // POST /api/plan/surprise -> fills empty days based on req.scope
@@ -3029,6 +3066,19 @@
                     return jsonResp({ filled_count: emptyDates.length }, 200);
                 }
 
+                // --- UNDO ---
+                // Puts back something just removed. The stamp marks it as a change to send, even if
+                // the removal has not reached the server yet.
+                if (path === '/api/restore' && method === 'POST') {
+                    const list = { pantry: db.pantry, plan: db.plan, custom_shopping: db.custom_shopping }[body.collection];
+                    if (!list || !body.record || !body.record.id) return jsonResp({ detail: 'Not found' }, 404);
+                    if (!list.some(function(x) { return String(x.id) === String(body.record.id); })) {
+                        list.push(Object.assign({}, body.record, { restored: newId() }));
+                        saveDB(db);
+                    }
+                    return jsonResp({ status: 'restored' }, 200);
+                }
+
                 // --- PANTRY ---
                 const pantryItemMatch = path.match(/^\/api\/pantry\/(\d+)(?:\/(?:edit|location))?$/);
                 if (pantryItemMatch) {
@@ -3058,11 +3108,9 @@
                         return jsonResp({ error: 'Not found' }, 404);
                     }
                     if (method === 'DELETE') {
-                        if (pIdx !== -1) {
-                            db.pantry.splice(pIdx, 1);
-                            saveDB(db);
-                        }
-                        return jsonResp({ status: 'ok' }, 200);
+                        const removed = pIdx !== -1 ? db.pantry.splice(pIdx, 1)[0] : null;
+                        if (removed) saveDB(db);
+                        return jsonResp({ status: 'ok', removed: removed }, 200);
                     }
                 }
                 if (path === '/api/pantry' && method === 'GET') {
@@ -3074,7 +3122,7 @@
                     const qty = Number(body.quantity || body.qty || 1);
                     if (name) {
                         const existing = db.pantry.find(function(x) {
-                            return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === loc;
+                            return Number(x.user_id || 1) === qUserId && itemKey(x.name) === itemKey(name) && x.location === loc;
                         });
                         if (existing) {
                             existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
@@ -3103,7 +3151,7 @@
                             const itemLoc = (typeof it === 'object' && it.location) ? it.location : loc;
                             if (!name) return;
                             const existing = db.pantry.find(function(x) {
-                                return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === itemLoc;
+                                return Number(x.user_id || 1) === qUserId && itemKey(x.name) === itemKey(name) && x.location === itemLoc;
                             });
                             if (existing) {
                                 existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
@@ -3119,7 +3167,7 @@
                     lines.forEach(function(line) {
                         const { name, qty } = parseAmount(line, defQty);
                         const existing = db.pantry.find(function(x) {
-                            return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === loc;
+                            return Number(x.user_id || 1) === qUserId && itemKey(x.name) === itemKey(name) && x.location === loc;
                         });
                         if (existing) {
                             existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
@@ -3221,9 +3269,10 @@
                         return jsonResp(item, 200);
                     }
                     if (method === 'DELETE') {
+                        const removed = db.custom_shopping.find(function(x) { return Number(x.id) === id; });
                         db.custom_shopping = db.custom_shopping.filter(function(x) { return Number(x.id) !== id; });
                         saveDB(db);
-                        return jsonResp({ status: 'deleted' }, 200);
+                        return jsonResp({ status: 'deleted', removed: removed }, 200);
                     }
                 }
 
@@ -3784,8 +3833,33 @@
             function showToast(msg = "Saved ✓") {
                 const t = document.getElementById('toast');
                 t.textContent = msg;
+                t.classList.remove('has-undo');
                 t.classList.add('show');
-                setTimeout(() => t.classList.remove('show'), 2400);
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+            }
+            let toastTimer = null;
+
+            // Says what was removed, with a button to put it back.
+            function showUndo(msg, collection, record) {
+                showToast(msg);
+                if (!record) return;
+                const t = document.getElementById('toast');
+                const plan = (window.mealAccount.session() || {}).household;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = 'Undo';
+                btn.onclick = async () => {
+                    btn.disabled = true;
+                    if ((window.mealAccount.session() || {}).household !== plan) return; // switched plans since
+                    await window.offlineApiFetch('/api/restore', { method: 'POST', body: JSON.stringify({ collection, record }) });
+                    await loadAll();
+                    showToast('Put back ✓');
+                };
+                t.append(btn);
+                t.classList.add('has-undo');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => t.classList.remove('show', 'has-undo'), 7000);
             }
 
             async function loadAll() {
@@ -4208,6 +4282,11 @@
                     filtered.sort((a, b) => a.name.localeCompare(b.name));
                 }
 
+                if (!recipes.length) {
+                    container.innerHTML = `<div style="width: 100%;"><div class="hint">You have no meals yet. Add your own below, or start with some common ones.</div>
+                        <button type="button" class="primary" style="margin-top: 0.6rem; min-height: 44px;" onclick="openStarterMeals()">🍽️ Pick Starter Meals</button></div>`;
+                    return;
+                }
                 if (filtered.length === 0) {
                     container.innerHTML = currentFilter === 'can_make'
                         ? '<div class="hint">No meals have 100% of their ingredients in your Pantry/Freezer yet. Add items in the 🧊 Pantry tab!</div>'
@@ -4612,7 +4691,21 @@
                 const before = clean.match(AMOUNT_BEFORE);
                 const name = after ? after[1].trim() : (before ? before[2].trim() : clean);
                 const qty = after ? readAmount(after[2]) : (before ? readAmount(before[1]) : Number(defaultQty));
-                return { key: name.toLowerCase(), name, qty: qty > 0 ? qty : 1 };
+                return { key: itemKey(name), name, qty: qty > 0 ? qty : 1 };
+            }
+
+            // What an item is matched by, so "Eggs", "egg" and "EGG" are the same thing. Used only for
+            // comparing, never shown: some results aren't real words ("cooky" for cookie and cookies).
+            const ODD_PLURALS = { leaves: 'leaf', loaves: 'loaf', halves: 'half', kiwis: 'kiwi' };
+            function itemKey(name) {
+                return String(name || '').toLowerCase().trim().split(/\s+/).map(word => {
+                    if (ODD_PLURALS[word]) return ODD_PLURALS[word];
+                    if (/^.{0,2}$|(ss|us|is)$/.test(word)) return word;                  // swiss, hummus
+                    if (/ies?$/.test(word)) return word.replace(/ies?$/, 'y');           // berries, cookies
+                    if (/oes$/.test(word)) return word.slice(0, -2);                     // tomatoes
+                    if (/(ch|sh|x)es?$|sses$/.test(word)) return word.replace(/es?$/, ''); // peaches, boxes
+                    return word.replace(/([a-z])s$/, '$1');
+                }).join(' ');
             }
 
             // One entry per ingredient; an ingredient listed twice is added together.
@@ -4635,7 +4728,7 @@
                 (pantryItems || []).forEach(p => {
                     const qty = Number(p.quantity || 0);
                     if (qty <= 0) return;
-                    const k = (p.name || '').trim().toLowerCase();
+                    const k = itemKey(p.name);
                     if (!k) return;
                     if (!map[k]) {
                         map[k] = { quantity: 0, locations: [] };
@@ -4844,11 +4937,11 @@
 
             async function deletePantryItem(itemId, encodedName) {
                 const name = decodeURIComponent(encodedName);
-                await window.offlineApiFetch(`/api/pantry/${itemId}`, { method: 'DELETE' });
+                const { removed } = await (await window.offlineApiFetch(`/api/pantry/${itemId}`, { method: 'DELETE' })).json();
                 pantryItems = await (await window.offlineApiFetch(`/api/pantry?user_id=${currentUserId}`)).json();
                 renderPantryList();
                 renderShoppingList();
-                showToast(`Removed ${name} from inventory ✓`);
+                showUndo(`Removed ${name}`, 'pantry', removed);
             }
 
             let currentPantryFilter = 'all';
@@ -4995,10 +5088,10 @@
             }
 
             async function deleteCustomShoppingItem(id) {
-                await window.offlineApiFetch(`/api/shopping/custom/${id}`, { method: 'DELETE' });
+                const { removed } = await (await window.offlineApiFetch(`/api/shopping/custom/${id}`, { method: 'DELETE' })).json();
                 customShoppingItems = await (await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`)).json();
                 renderShoppingList();
-                showToast("Removed item ✓");
+                showUndo(`Removed ${removed ? removed.name : 'item'}`, 'custom_shopping', removed);
             }
 
             function toggleGroceryCheck(key) {
@@ -5200,6 +5293,8 @@
             function getItemPriceEntry(label) {
                 const key = (label || '').trim().toLowerCase();
                 if (cachedItemPrices[key]) return cachedItemPrices[key];
+                const same = Object.keys(cachedItemPrices).find(k => itemKey(k) === itemKey(key));
+                if (same) return cachedItemPrices[same];
                 return {
                     item_key: key,
                     display_name: label,
@@ -5627,8 +5722,9 @@
             }
 
             async function removePlanItem(planItemId) {
-                await window.offlineApiFetch(`/api/plan/item/${planItemId}`, { method: 'DELETE' });
-                showToast("Removed & synced ✓");
+                const meal = allPlanItems.find(p => p.plan_item_id === planItemId);
+                const { removed } = await (await window.offlineApiFetch(`/api/plan/item/${planItemId}`, { method: 'DELETE' })).json();
+                showUndo(meal ? `Removed ${meal.name} from ${formatFriendlyDate(meal.plan_date)}` : 'Removed', 'plan', removed);
                 loadAll();
             }
 
@@ -5718,6 +5814,70 @@
                 if (id) openEditModal(id);
             }
 
+            // ---------- Starter meals ----------
+            // Names and ingredients only. The same thing is always called the same, so one pantry item covers them all.
+            const STARTER_MEALS = [
+                ['dinner', 'Spaghetti and Meat Sauce', 'Spaghetti, Ground Beef, Marinara Sauce, Parmesan'],
+                ['dinner', 'Tacos', 'Ground Beef, Taco Shells, Taco Seasoning, Shredded Cheese, Lettuce, Salsa'],
+                ['dinner', 'Chicken Alfredo', 'Chicken Breast, Fettuccine Pasta, Alfredo Sauce, Parmesan'],
+                ['dinner', 'Cheeseburgers', 'Ground Beef, Hamburger Buns, Cheese Slices, Lettuce, Tomato'],
+                ['dinner', 'Homemade Pizza', 'Pizza Dough, Pizza Sauce, Mozzarella, Pepperoni'],
+                ['dinner', 'Chicken Stir Fry', 'Chicken Breast, Stir Fry Vegetables, Soy Sauce, Rice'],
+                ['dinner', 'Chicken Quesadillas', 'Chicken Breast, Tortillas, Shredded Cheese, Salsa, Sour Cream'],
+                ['dinner', 'Chili', 'Ground Beef, Kidney Beans, Diced Tomatoes, Onion, Chili Seasoning'],
+                ['dinner', 'Meatloaf', 'Ground Beef, Egg, Breadcrumbs, Ketchup, Onion'],
+                ['dinner', 'Pot Roast', 'Chuck Roast, Potato x4, Carrot x4, Onion, Beef Broth'],
+                ['dinner', 'Pork Chops and Potatoes', 'Pork Chops, Potato x4, Green Beans'],
+                ['dinner', 'Sausage and Vegetables', 'Smoked Sausage, Potato x4, Bell Pepper, Onion, Broccoli'],
+                ['dinner', 'Baked Salmon', 'Salmon, Asparagus, Lemon, Rice'],
+                ['dinner', 'Pulled Pork Sandwiches', 'Pork Shoulder, BBQ Sauce, Hamburger Buns'],
+                ['dinner', 'Fried Rice', 'Rice, Egg x3, Frozen Peas and Carrots, Soy Sauce'],
+                ['breakfast', 'Pancakes', 'Pancake Mix, Egg, Milk, Syrup'],
+                ['breakfast', 'Scrambled Eggs and Toast', 'Egg x6, Bread, Butter'],
+                ['lunch', 'Grilled Cheese and Tomato Soup', 'Bread, Cheese Slices, Butter, Tomato Soup'],
+                ['lunch', 'Turkey Sandwiches', 'Bread, Deli Turkey, Cheese Slices, Lettuce'],
+                ['side', 'Garlic Bread', 'Frozen Garlic Bread'],
+                ['side', 'Side Salad', 'Lettuce, Tomato, Cucumber, Salad Dressing']
+            ];
+
+            function openStarterMeals() {
+                const have = new Set(recipes.map(r => itemKey(r.name)));
+                document.getElementById('starterList').innerHTML = ['dinner', 'breakfast', 'lunch', 'side'].map(cat => {
+                    const rows = STARTER_MEALS.map((meal, i) => [i, ...meal]).filter(([, c, name]) => c === cat && !have.has(itemKey(name)));
+                    return rows.length ? `<h3>${cat === 'side' ? 'Sides' : CATEGORY_LABELS[cat]}</h3>` + rows.map(([i, , name, ingredients]) => `
+                        <label class="checkbox-row">
+                            <input type="checkbox" value="${i}">
+                            <span>${escapeHTML(name)}<small>${escapeHTML(ingredients)}</small></span>
+                        </label>`).join('') : '';
+                }).join('') || '<div class="hint">You have added all of these already.</div>';
+                countStarterMeals();
+                document.getElementById('starterModal').classList.add('open');
+                document.getElementById('starterList').scrollTop = 0;
+            }
+
+            function closeStarterMeals() {
+                document.getElementById('starterModal').classList.remove('open');
+            }
+
+            function countStarterMeals() {
+                const n = document.querySelectorAll('#starterList input:checked').length;
+                const btn = document.getElementById('starterAddBtn');
+                btn.disabled = !n;
+                btn.textContent = n ? `+ Add ${n} Meal${n === 1 ? '' : 's'}` : 'Tick the meals you make';
+            }
+
+            async function addStarterMeals() {
+                const picked = [...document.querySelectorAll('#starterList input:checked')].map(box => STARTER_MEALS[box.value]);
+                document.getElementById('starterAddBtn').disabled = true; // a double tap must not add them twice
+                for (const [category, name, ingredients] of picked) {
+                    await window.offlineApiFetch('/api/recipes', { method: 'POST', body: JSON.stringify({ category, name, ingredients }) });
+                }
+                closeStarterMeals();
+                await loadAll();
+                switchTab('meals');
+                showToast(`Added ${picked.length} meal${picked.length === 1 ? '' : 's'} ✓`);
+            }
+
             // ---------- Guided tour ----------
             // "show" lists the parts of the screen to light up. None means a card in the middle.
             const TOUR = [
@@ -5725,7 +5885,7 @@
                   text: 'Plan your meals, and the app writes your shopping list. Here is a look around that takes about two minutes. You can skip it at any time.' },
                 { tab: 'meals', show: ['#addMealName', '#rIng'], title: 'Add the meals you make',
                   text: 'Give each meal a name and list its ingredients, with a comma between each one. Your shopping list is built from them.',
-                  tips: ['If you need more than one, add the amount: Hamburger x2.'] },
+                  tips: ['If you need more than one, add the amount: Hamburger x2.', 'To save typing, tap Pick from Starter Meals.'] },
                 { tab: 'meals', show: ['#rNotes', '#rInstructions'], title: 'Add notes and the recipe',
                   text: 'Both are optional. Notes are good for reminders, like "Thaw chicken in the morning".',
                   tips: ['To cook from a recipe, tap the meal, then Open Recipe Card.'] },
@@ -5740,7 +5900,7 @@
                   tips: ['Surprise Me fills days that have no dinner with dinners from your own meals.'] },
                 { tab: 'pantry', show: ['#pantryBatchInput', '#pantryLocationSelect', '#pantryDefaultQty'], title: 'Add what you already have',
                   text: 'Type items like Milk: 2, Eggs: 12 and choose where you keep them. They are left off your shopping list.',
-                  tips: ['Part amounts work too, like Butter: 1/2.', 'Use the same name as in your meals, so the app can match them.'] },
+                  tips: ['Part amounts work too, like Butter: 1/2.', 'Use the same name as in your meals. Egg and Eggs count as the same.'] },
                 { tab: 'pantry', show: ['#pantryFilterBar', '#pantrySearch'], title: 'Keep track of your stock',
                   text: 'Your items are listed here from A to Z. Tap + or − to change an amount, or ✏️ to type one.',
                   tips: ['When a planned day ends, that meal\'s ingredients are taken off for you.'] },
@@ -5758,7 +5918,7 @@
                 { tab: 'settings', show: ['#earlierDayBtn'], title: 'Undo a big mistake',
                   text: 'A copy of your plan is saved each day you open the app. You can go back to any of the last 14 copies.' },
                 { tab: 'menu', title: 'You are ready to go 🎉',
-                  text: 'Start by adding a few meals you make often, then put them on your calendar. To see this again, go to Settings and tap Take the Tour.' }
+                  text: 'Pick a few common meals to start with, or add your own, then put them on your calendar. To see this again, go to Settings and tap Take the Tour.' }
             ];
             let tourStep = 0;
             let tourTimer = null;
@@ -5789,10 +5949,7 @@
                 endTour();
                 if (recipes.length) return;
                 switchTab('meals');
-                window.scrollTo(0, 0);
-                const name = document.getElementById('rName');
-                name.scrollIntoView({ block: 'center' });
-                name.focus({ preventScroll: true });
+                openStarterMeals();
             }
 
             function tourTargets() {
@@ -5813,7 +5970,7 @@
                 }));
                 document.getElementById('tourSkip').style.visibility = last ? 'hidden' : '';
                 document.getElementById('tourBack').style.display = tourStep ? '' : 'none';
-                document.getElementById('tourNext').textContent = !tourStep ? 'Show Me' : !last ? 'Next' : recipes.length ? 'Done' : 'Add My First Meal';
+                document.getElementById('tourNext').textContent = !tourStep ? 'Show Me' : !last ? 'Next' : recipes.length ? 'Done' : 'Pick Starter Meals';
                 const boxes = tourTargets().map(el => el.getBoundingClientRect());
                 let top = 0;
                 if (boxes.length) {
