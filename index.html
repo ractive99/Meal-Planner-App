@@ -1249,6 +1249,7 @@
             #tourCard p { margin: 0; font-size: 0.95rem; line-height: 1.5; }
             #tourTips { margin: 0.6rem 0 0; padding-left: 1.1rem; font-size: 0.88rem; line-height: 1.45; color: var(--muted); }
             #tourTips:empty { display: none; }
+            #tourTips.numbered { list-style: decimal; padding-left: 1.4rem; color: var(--text); }
             #tourTips li + li { margin-top: 0.3rem; }
             #tourCount { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 0.3rem; }
             .tour-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.95rem; }
@@ -6411,6 +6412,43 @@
                 showToast('Check it over, then tap + Add to Library');
             }
 
+            // ---------- Saving the app to a home screen ----------
+            // The instructions for this device and browser. None if the app is already open from its own icon.
+            function homeScreenStep() {
+                if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) return null;
+                const ua = navigator.userAgent, has = pattern => pattern.test(ua);
+                const iPhone = has(/iPhone|iPod/), iPad = has(/iPad/) || (has(/Macintosh/) && navigator.maxTouchPoints > 1);
+                const title = 'Save it to your home screen 📱', text = 'Then it opens from its own icon, like any other app.';
+                if (iPhone || iPad) {
+                    // Chrome, Firefox and Edge on an iPhone, or the browser inside another app.
+                    const safari = has(/Safari\//) && has(/Version\//) && !has(/CriOS|FxiOS|EdgiOS|OPT\/|DuckDuckGo|GSA\//);
+                    return { tab: 'settings', title: title, text: text, ordered: true, tips: [
+                        ...(safari ? [] : ['Open this page in Safari.']),
+                        iPhone ? 'Tap the Share button, a square with an arrow pointing up. If you don\'t see it, tap the three dots by the web address first.'
+                            : 'Tap the Share button at the top, a square with an arrow pointing up.',
+                        'Scroll down and tap Add to Home Screen, then Add.',
+                        'Open the app from its new icon and log in there. You only need to do that once.'] };
+                }
+                if (has(/Android/)) {
+                    return { tab: 'settings', title: title, text: text, ordered: true, tips: [
+                        has(/SamsungBrowser/) ? 'Tap the browser\'s menu, the three lines at the bottom.' : 'Tap the browser\'s menu, the three dots by the web address.',
+                        'Tap Install or Add to Home screen. The wording depends on your phone.',
+                        'Follow what it says on the screen.'] };
+                }
+                const phone = ' For your phone, open the app there and take this tour again from Settings.';
+                const computer = { tab: 'settings', title: 'Save it to your computer 💻', text: text + phone, ordered: true };
+                if (has(/Edg\//)) {
+                    return { ...computer, tips: ['Click the install icon at the right end of the address bar.', 'Click Install.'] };
+                }
+                if (has(/Chrome\//)) {
+                    return { ...computer, tips: ['Click the three dots at the top right.', 'Click Cast, Save, and Share, then Install Page as App.'] };
+                }
+                if (has(/Macintosh/) && has(/Safari\//)) {
+                    return { ...computer, tips: ['In the menu bar, click File.', 'Click Add to Dock, then Add.'] };
+                }
+                return { ...computer, text: 'This browser may not be able to save it as an app. You can bookmark this page, or open it in Chrome or Edge and save it from there.' + phone, ordered: false };
+            }
+
             // ---------- Guided tour ----------
             // "show" lists the parts of the screen to light up. None means a card in the middle.
             const TOUR = [
@@ -6453,9 +6491,10 @@
                   tips: ['Friends who want their own plan do not need a code.'] },
                 { tab: 'settings', show: ['#earlierDayBtn'], title: 'Undo a big mistake',
                   text: 'A copy of your plan is saved each day you open the app. You can go back to any of the last 14 copies.' },
+                homeScreenStep(),
                 { tab: 'menu', title: 'You are ready to go 🎉',
                   text: 'Pick a few common meals to start with, or add your own, then put them on your calendar. To see this again, go to Settings and tap Take the Tour.' }
-            ];
+            ].filter(Boolean);
             let tourStep = 0;
             let tourTimer = null;
 
@@ -6496,7 +6535,7 @@
                 tourStep = Math.max(0, Math.min(TOUR.length - 1, i));
                 const step = TOUR[tourStep], last = tourStep === TOUR.length - 1;
                 if (step.tab) switchTab(step.tab);
-                document.getElementById('tourCount').textContent = step.show ? `${tourStep} of ${TOUR.length - 2}` : '';
+                document.getElementById('tourCount').textContent = tourStep && !last ? `${tourStep} of ${TOUR.length - 2}` : '';
                 document.getElementById('tourTitle').textContent = step.title;
                 document.getElementById('tourText').textContent = step.text;
                 document.getElementById('tourTips').replaceChildren(...(step.tips || []).map(tip => {
@@ -6504,6 +6543,7 @@
                     li.textContent = tip;
                     return li;
                 }));
+                document.getElementById('tourTips').classList.toggle('numbered', Boolean(step.ordered));
                 document.getElementById('tourSkip').style.visibility = last ? 'hidden' : '';
                 document.getElementById('tourBack').style.display = tourStep ? '' : 'none';
                 document.getElementById('tourNext').textContent = !tourStep ? 'Show Me' : !last ? 'Next' : recipes.length ? 'Done' : 'Pick Starter Meals';
@@ -6646,7 +6686,7 @@
                     <button type="button" style="background: transparent; border: none; font-size: 0.86rem;" onclick="if (confirm('Delete this login for good?')) window.mealAccount.discardLogin()">Delete This Login</button>
                 </form>
 
-                <div id="authIPhoneTip" class="hint" style="display: none; margin: 1rem 0 0; padding-top: 0.85rem; border-top: 1px dashed var(--border);">📱 Want an app icon? Tap Share, then Add to Home Screen. Open the app from that icon and log in there, because it keeps its own login.</div>
+                <div id="authIPhoneTip" class="hint" style="display: none; margin: 1rem 0 0; padding-top: 0.85rem; border-top: 1px dashed var(--border);">📱 Want an app icon? Tap Share (on some iPhones it's under the three dots), then Add to Home Screen. Open the app from that icon and log in there, because it keeps its own login.</div>
             </div>
         </div>
 
