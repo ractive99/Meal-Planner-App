@@ -1390,6 +1390,7 @@
                         <div class="who-row" id="targetWhoRow" style="flex-basis: 100%; margin-top: 0;"></div>
                     </div>
 
+                    <button type="button" id="sharedBtn" class="surprise-btn" style="width: 100%; margin: 0 0 1rem; min-height: 44px;" onclick="openSharedMeals()">🤝 Share Meals with Friends</button>
                     <div class="library-header">
                         <h2>My Library</h2>
                         <div class="filter-bar" id="filterBar">
@@ -1429,7 +1430,6 @@
                     <div class="hint">Add a breakfast, lunch, dinner, side, snack, family meal or eating out option.</div>
                     <button type="button" id="starterBtn" class="surprise-btn" style="width: 100%; margin: 0.6rem 0 0.9rem; min-height: 44px;" onclick="openStarterMeals()">🍽️ Pick from Starter Meals</button>
                     <button type="button" id="pasteBtn" class="surprise-btn" style="width: 100%; margin: 0 0 0.9rem; min-height: 44px;" onclick="openPasteRecipe()">📋 Paste a Recipe</button>
-                    <button type="button" id="sharedBtn" class="surprise-btn" style="width: 100%; margin: 0 0 0.9rem; min-height: 44px;" onclick="openSharedMeals()">🤝 Share Meals with Friends</button>
                     <form class="form-group" onsubmit="addRecipe(event)">
                         <div>
                             <label>Category / Color *</label>
@@ -1694,7 +1694,10 @@
             <div class="modal">
                 <div class="modal-header">
                     <h2 id="modalTitle">Schedule or Edit</h2>
-                    <button onclick="closeModal()" style="padding: 0.25rem 0.65rem;">✕</button>
+                    <div style="display: flex; gap: 0.5rem; flex: none;">
+                        <button type="button" id="editShareBtn" onclick="shareWithFriends(this, Number(document.getElementById('editId').value))" style="padding: 0.25rem 0.75rem;">🤝 Share</button>
+                        <button type="button" onclick="closeModal()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
+                    </div>
                 </div>
 
                 <div class="quick-schedule-box" id="plannedBox" style="display: none;">
@@ -1809,7 +1812,7 @@
                 <button type="button" class="surprise-btn" id="rcCookBtn" style="width: 100%; min-height: 48px; margin-bottom: 0.8rem;" onclick="startCooking()">👨‍🍳 Start Cooking</button>
                 <div class="modal-actions">
                     <button type="button" onclick="editFromRecipeCard()">✏️ Edit Recipe</button>
-                    <button type="button" id="rcShareBtn" onclick="shareFromRecipeCard()">🤝 Share</button>
+                    <button type="button" id="rcShareBtn" onclick="shareWithFriends(this, activeRecipeCardId)">🤝 Share</button>
                     <button type="button" class="primary" onclick="closeRecipeCard()">Done</button>
                 </div>
             </div>
@@ -7140,12 +7143,19 @@
                 showToast(`Shared ${recipe.name} ✓`);
             }
 
-            async function shareFromRecipeCard() {
-                const recipe = recipes.find(r => r.id === activeRecipeCardId);
+            async function shareWithFriends(btn, id) {
+                const recipe = recipes.find(r => r.id === id);
                 if (!recipe || !confirm(`Share ${recipe.name} with your friends? They can see its ingredients, notes and recipe.`)) return;
-                const btn = document.getElementById('rcShareBtn');
                 btn.disabled = true;
-                try { await shareMeal(recipe); } catch (e) { alert(e.message); }
+                try {
+                    await shareMeal(recipe);
+                    if (!(await window.mealFriends.list()).length
+                        && confirm(`${recipe.name} is ready to share, but you have not added any friends yet. Add one now?`)) {
+                        closeModal();
+                        closeRecipeCard();
+                        await openSharedMeals('people');
+                    }
+                } catch (e) { alert(e.message); }
                 btn.disabled = false;
             }
 
