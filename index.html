@@ -1402,7 +1402,7 @@
                             </select>
                             <div style="display: flex; align-items: center; gap: 0.35rem;">
                                 <span style="font-size: 0.82rem; color: var(--muted);">Default Qty:</span>
-                                <input type="number" id="pantryDefaultQty" value="1" min="1" max="99" style="width: 68px; text-align: center;">
+                                <input type="number" id="pantryDefaultQty" value="1" min="0.1" max="99" step="any" inputmode="decimal" style="width: 68px; text-align: center;">
                             </div>
                             <button type="submit" class="primary" style="margin-left: auto;">+ Add to Inventory</button>
                         </div>
@@ -2677,8 +2677,6 @@
                         user_id: qUserId,
                         name: (body.name || body.title || 'Untitled Meal').trim(),
                         category: categoryOf(body),
-                        prep_minutes: Number(body.prep_minutes || 0),
-                        cook_minutes: Number(body.cook_minutes || 0),
                         calories: Number(body.calories || 0),
                         ingredients: body.ingredients || '',
                         notes: body.notes || '',
@@ -2849,8 +2847,6 @@
                                 user_id: uid,
                                 name: 'Takeout / Eating Out',
                                 category: 'eating_out',
-                                prep_minutes: 0,
-                                cook_minutes: 0,
                                 calories: 0,
                                 ingredients: '',
                                 notes: '',
@@ -2954,7 +2950,7 @@
                         if (pIdx !== -1) {
                             const item = db.pantry[pIdx];
                             if (body.delta !== undefined && body.delta !== null) {
-                                item.quantity = Math.max(0, Number(item.quantity || 0) + Number(body.delta));
+                                item.quantity = Math.max(0, roundQty(Number(item.quantity || 0) + Number(body.delta)));
                             }
                             if (body.quantity !== undefined && body.quantity !== null) {
                                 item.quantity = Math.max(0, Number(body.quantity));
@@ -2993,7 +2989,7 @@
                             return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === loc;
                         });
                         if (existing) {
-                            existing.quantity = Number(existing.quantity || 0) + qty;
+                            existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
                         } else {
                             db.pantry.push({
                                 id: newId(),
@@ -3022,7 +3018,7 @@
                                 return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === itemLoc;
                             });
                             if (existing) {
-                                existing.quantity = Number(existing.quantity || 0) + qty;
+                                existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
                             } else {
                                 db.pantry.push({ id: newId(), user_id: qUserId, name: name, quantity: qty, unit: '', location: itemLoc });
                             }
@@ -3038,7 +3034,7 @@
                             return Number(x.user_id || 1) === qUserId && x.name.toLowerCase() === name.toLowerCase() && x.location === loc;
                         });
                         if (existing) {
-                            existing.quantity = Number(existing.quantity || 0) + qty;
+                            existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
                         } else {
                             db.pantry.push({ id: newId(), user_id: qUserId, name: name, quantity: qty, unit: '', location: loc });
                         }
@@ -3465,7 +3461,8 @@
             }
 
             // ---------- Admin ----------
-            // Names and emails are typed by strangers, so they are never treated as HTML.
+            // Anything a person typed (names, meals, notes, pantry items) goes through this before it
+            // is put into the page, so it always shows as plain words and never runs as code.
             function escapeHTML(text) {
                 const el = document.createElement('div');
                 el.textContent = text;
@@ -3791,7 +3788,7 @@
                                 <span class="fav-rank">#${idx + 1}</span>
                                 <div style="min-width: 0;">
                                     <div style="font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                        ${fav.kid_friendly ? '⭐ ' : ''}${fav.name}
+                                        ${fav.kid_friendly ? '⭐ ' : ''}${escapeHTML(fav.name)}
                                     </div>
                                     <div style="font-size: 0.75rem; color: var(--muted);">
                                         ${CATEGORY_LABELS[fav.category] || 'Meal'} • Last: ${formatFriendlyDate(fav.lastDate)}
@@ -3816,7 +3813,7 @@
                         return `
                             <div class="history-row">
                                 <div>
-                                    <strong>${item.kid_friendly ? '⭐ ' : ''}${item.name}</strong>
+                                    <strong>${item.kid_friendly ? '⭐ ' : ''}${escapeHTML(item.name)}</strong>
                                     <div style="font-size: 0.74rem; color: var(--muted);">${CATEGORY_LABELS[cat] || 'Meal'}</div>
                                 </div>
                                 <div style="font-size: 0.78rem; color: var(--muted); font-weight: 600; white-space: nowrap;">
@@ -3937,7 +3934,7 @@
                 row.innerHTML = '<span style="font-size: 0.8rem; font-weight: 700;">For:</span>'
                     + [{ id: '', name: 'Everyone' }, ...householdPeople].map(p => `
                         <button type="button" class="filter-btn ${(p.id === '' ? !picked.length : picked.includes(String(p.id))) ? 'active' : ''}"
-                                onclick="pickWho('${which}', '${escapeHTML(String(p.id))}')">${escapeHTML(p.name)}</button>`).join('');
+                                onclick="pickWho('${which}', '${jsArg(String(p.id))}')">${escapeHTML(p.name)}</button>`).join('');
             }
 
             function pickWho(which, id) {
@@ -3962,7 +3959,7 @@
                 bar.style.display = householdPeople.length > 1 ? 'flex' : 'none';
                 bar.innerHTML = [{ id: '', name: "Everyone's meals" }, ...householdPeople].map(p => `
                     <button type="button" class="filter-btn ${String(p.id) === personFilter ? 'active' : ''}"
-                            onclick="setPersonFilter('${escapeHTML(String(p.id))}')">${escapeHTML(p.name)}</button>`).join('');
+                            onclick="setPersonFilter('${jsArg(String(p.id))}')">${escapeHTML(p.name)}</button>`).join('');
 
                 document.getElementById('peopleBox').innerHTML = householdPeople.map(p => `
                     <div class="profile-item-row">
@@ -3970,7 +3967,7 @@
                             <strong>👤 ${escapeHTML(p.name)}</strong>${window.mealAccount.isMe(p.id) ? ' (you)' : ''}
                             <div class="hint" style="margin: 0;">${p.account ? 'Has an account' : 'No account'}</div>
                         </div>
-                        ${window.mealAccount.isMe(p.id) ? '' : `<button type="button" style="padding: 0.35rem 0.7rem; min-height: 36px; font-size: 0.82rem;" onclick="removePerson('${escapeHTML(String(p.id))}')">Remove</button>`}
+                        ${window.mealAccount.isMe(p.id) ? '' : `<button type="button" style="padding: 0.35rem 0.7rem; min-height: 36px; font-size: 0.82rem;" onclick="removePerson('${jsArg(String(p.id))}')">Remove</button>`}
                     </div>`).join('');
             }
 
@@ -4012,12 +4009,12 @@
                     const cat = r.category;
                     const starHTML = r.kid_friendly ? '<span class="kid-star" title="Kid-Approved">⭐</span>' : '';
                     return `
-                        <div class="meal-pill cat-${cat} on-hand-pill-wrap" onclick="handlePillClick(${r.id})">
+                        <div class="meal-pill cat-${escapeHTML(cat)} on-hand-pill-wrap" onclick="handlePillClick(${Number(r.id)})">
                             <span class="pill-dot"></span>
                             ${starHTML}
-                            <span>${r.name}</span>
+                            <span>${escapeHTML(r.name)}</span>
                             <button type="button" class="on-hand-dismiss" title="Remove from On Hand"
-                                    onclick="event.stopPropagation(); clearOnHandItem(${r.id})">✕</button>
+                                    onclick="event.stopPropagation(); clearOnHandItem(${Number(r.id)})">✕</button>
                         </div>
                     `;
                 }).join('');
@@ -4140,10 +4137,10 @@
                         pantryBadgeHTML = '<span class="pill-pantry-badge almost" title="Only 1 ingredient missing from Pantry/Freezer">1 missing</span>';
                     }
                     return `
-                        <div class="meal-pill cat-${cat}" onclick="handlePillClick(${r.id})">
+                        <div class="meal-pill cat-${escapeHTML(cat)}" onclick="handlePillClick(${Number(r.id)})">
                             <span class="pill-dot"></span>
                             ${starHTML}
-                            <span>${r.name}</span>
+                            <span>${escapeHTML(r.name)}</span>
                             ${pantryBadgeHTML}
                             <span class="pill-age">${ageLabel}</span>
                         </div>
@@ -4349,7 +4346,7 @@
                     const cat = item.category;
                     const starPrefix = item.kid_friendly ? '⭐ ' : '';
                     return `
-                        <div class="scheduled-card cat-${cat}"
+                        <div class="scheduled-card cat-${escapeHTML(cat)}"
                              draggable="true"
                              ondragstart="handleCardDragStart(event, ${item.plan_item_id}, '${iso}')"
                              ondragend="handleCardDragEnd(event)"
@@ -4362,9 +4359,9 @@
                                         onclick="event.stopPropagation(); removePlanItem(${item.plan_item_id})">✕</button>
                             </div>
                             ${!SLOTS.includes(cat) ? `<div class="scheduled-badge">${CATEGORY_LABELS[cat] || 'Meal'}</div>` : ''}
-                            <div class="scheduled-title">${starPrefix}${item.name}</div>
+                            <div class="scheduled-title">${starPrefix}${escapeHTML(item.name)}</div>
                             ${item.who ? `<div class="scheduled-who">👤 ${escapeHTML(whoNames(item.who))}</div>` : ''}
-                            ${item.notes ? `<div class="scheduled-notes">📝 ${item.notes}</div>` : ''}
+                            ${item.notes ? `<div class="scheduled-notes">📝 ${escapeHTML(item.notes)}</div>` : ''}
                         </div>
                     `;
                 };
@@ -4502,14 +4499,30 @@
 
             let pantryItems = [];
 
+            // An amount as people type it: 2, 1.5, .5, 1/2 or 1 1/2.
+            const AMOUNT = '(?:\\d+\\s+)?\\d+\\/\\d+|\\d+(?:\\.\\d+)?|\\.\\d+';
+            const AMOUNT_AFTER = new RegExp(`^(.+?)(?:\\s*:\\s*|\\s+[x×]\\s*|\\s*\\([x×]\\s*)(${AMOUNT})\\)?$`, 'i');
+            const AMOUNT_BEFORE = new RegExp(`^(${AMOUNT})\\s*[x×]\\s+(.+)$`, 'i');
+
+            // NaN if it isn't an amount. A unit after it ("1.5 lbs") is ignored.
+            function readAmount(text) {
+                const m = String(text ?? '').trim().match(new RegExp(`^(${AMOUNT})(?:\\s*[a-z]+\\.?)?$`, 'i'));
+                if (!m) return NaN;
+                const total = m[1].split(/\s+/).reduce((sum, part) => {
+                    const [top, bottom] = part.split('/').map(Number);
+                    return sum + (bottom === undefined ? top : top / bottom);
+                }, 0);
+                return Number.isFinite(total) ? roundQty(total) : NaN;
+            }
+
             // "Hamburger x2", "Hamburger (x2)", "Hamburger: 2" and "2x Hamburger" all mean two.
             // A plain leading number ("2 cans chicken") is part of the name.
             function parseAmount(text, defaultQty = 1) {
                 const clean = String(text || '').trim();
-                const after = clean.match(/^(.+?)(?:\s*:\s*|\s+[x×]\s*|\s*\([x×]\s*)(\d+(?:\.\d+)?)\)?$/i);
-                const before = clean.match(/^(\d+(?:\.\d+)?)\s*[x×]\s+(.+)$/i);
+                const after = clean.match(AMOUNT_AFTER);
+                const before = clean.match(AMOUNT_BEFORE);
                 const name = after ? after[1].trim() : (before ? before[2].trim() : clean);
-                const qty = Number(after ? after[2] : (before ? before[1] : defaultQty));
+                const qty = after ? readAmount(after[2]) : (before ? readAmount(before[1]) : Number(defaultQty));
                 return { key: name.toLowerCase(), name, qty: qty > 0 ? qty : 1 };
             }
 
@@ -4538,7 +4551,7 @@
                     if (!map[k]) {
                         map[k] = { quantity: 0, locations: [] };
                     }
-                    map[k].quantity += qty;
+                    map[k].quantity = roundQty(map[k].quantity + qty);
                     if (p.location && !map[k].locations.includes(p.location)) {
                         map[k].locations.push(p.location);
                     }
@@ -4659,7 +4672,7 @@
                     return;
                 }
                 const location = document.getElementById('pantryLocationSelect')?.value || 'Freezer';
-                const default_quantity = parseInt(document.getElementById('pantryDefaultQty')?.value || '1', 10) || 1;
+                const default_quantity = readAmount(document.getElementById('pantryDefaultQty')?.value) || 1;
 
                 try {
                     const res = await window.offlineApiFetch(`/api/pantry/batch?user_id=${currentUserId}`, {
@@ -4694,9 +4707,9 @@
                 }
                 const qtyRaw = prompt(`Edit quantity for "${cleanName}":`, String(currentQty));
                 if (qtyRaw === null) return;
-                const parsedQty = parseInt(qtyRaw.trim(), 10);
-                if (isNaN(parsedQty) || parsedQty < 0) {
-                    showToast("Enter a valid quantity (0 or more)");
+                const parsedQty = readAmount(qtyRaw);
+                if (isNaN(parsedQty)) {
+                    showToast("Enter a number, like 2, 1.5 or 1/2");
                     return;
                 }
                 const res = await window.offlineApiFetch(`/api/pantry/${itemId}/edit`, {
@@ -4780,7 +4793,7 @@
                     return (p.location || 'Freezer').toLowerCase() === currentPantryFilter.toLowerCase();
                 }).sort((a, b) => sortName(a).localeCompare(sortName(b)) || a.name.localeCompare(b.name));
 
-                const totalUnits = filtered.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
+                const totalUnits = roundQty(filtered.reduce((sum, p) => sum + Number(p.quantity || 0), 0));
                 if (labelEl) {
                     const scope = currentPantryFilter === 'all' ? 'Current Stock' : currentPantryFilter;
                     labelEl.textContent = `${scope} (${filtered.length} items • ${totalUnits} total units)`;
@@ -4804,8 +4817,8 @@
                         <div class="pantry-card ${qty === 0 ? 'out-of-stock' : ''}">
                             <div style="min-width: 0;">
                                 <div style="font-weight: 700; font-size: 0.95rem;">
-                                    ${p.name}
-                                    <select class="pantry-loc-select" title="Change storage location" onchange="changePantryLocation(${p.id}, this.value)">
+                                    ${escapeHTML(p.name)}
+                                    <select class="pantry-loc-select" title="Change storage location" onchange="changePantryLocation(${Number(p.id)}, this.value)">
                                         <option value="Freezer" ${loc === 'Freezer' ? 'selected' : ''}>❄️ Freezer</option>
                                         <option value="Fridge" ${loc === 'Fridge' ? 'selected' : ''}>🧊 Fridge</option>
                                         <option value="Pantry" ${loc === 'Pantry' ? 'selected' : ''}>🥫 Pantry</option>
@@ -4817,12 +4830,12 @@
                             </div>
                             <div style="display: flex; align-items: center; gap: 0.45rem;">
                                 <div class="qty-stepper">
-                                    <button type="button" class="qty-btn" onclick="adjustPantryQty(${p.id}, -1)" title="Decrease quantity">−</button>
+                                    <button type="button" class="qty-btn" onclick="adjustPantryQty(${Number(p.id)}, -1)" title="Decrease quantity">−</button>
                                     <span class="qty-val">${qty}</span>
-                                    <button type="button" class="qty-btn" onclick="adjustPantryQty(${p.id}, 1)" title="Increase quantity">+</button>
+                                    <button type="button" class="qty-btn" onclick="adjustPantryQty(${Number(p.id)}, 1)" title="Increase quantity">+</button>
                                 </div>
-                                <button type="button" title="Edit item" style="padding: 0.28rem 0.5rem; min-height: 30px; font-size: 0.82rem;" onclick="editPantryItem(${p.id}, '${jsArg(p.name)}', ${qty})">✏️</button>
-                                <button type="button" class="shop-delete" title="Delete item" onclick="deletePantryItem(${p.id}, '${jsArg(p.name)}')">✕</button>
+                                <button type="button" title="Edit item" style="padding: 0.28rem 0.5rem; min-height: 30px; font-size: 0.82rem;" onclick="editPantryItem(${Number(p.id)}, '${jsArg(p.name)}', ${qty})">✏️</button>
+                                <button type="button" class="shop-delete" title="Delete item" onclick="deletePantryItem(${Number(p.id)}, '${jsArg(p.name)}')">✕</button>
                             </div>
                         </div>
                     `;
@@ -4960,7 +4973,7 @@
                 const grouped = { Freezer: [], Fridge: [], Pantry: [] };
                 checkedItems.forEach(it => {
                     const loc = guessPantryLocation(it.label);
-                    const qty = Math.max(1, Number(it.count || 1));
+                    const qty = Number(it.count) || 1;
                     grouped[loc].push({ name: it.label, quantity: qty });
                 });
 
@@ -5163,15 +5176,15 @@
 
                 if (it.isCustom) {
                     return `
-                        <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="toggleCustomShoppingItem(${it.id}, ${it.checked})">
+                        <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="toggleCustomShoppingItem(${Number(it.id)}, ${it.checked})">
                             <div class="shop-left">
-                                <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); toggleCustomShoppingItem(${it.id}, ${it.checked})">
-                                <span class="shop-name">${it.label}${amountHTML}</span>
+                                <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); toggleCustomShoppingItem(${Number(it.id)}, ${it.checked})">
+                                <span class="shop-name">${escapeHTML(it.label)}${amountHTML}</span>
                             </div>
                             <div class="shop-right" style="display: flex; align-items: center; gap: 0.45rem;">
                                 ${pricePillHTML}
                                 <span class="shop-meta">Manual</span>
-                                <button type="button" class="shop-delete" title="Delete item" onclick="event.stopPropagation(); deleteCustomShoppingItem(${it.id})">✕</button>
+                                <button type="button" class="shop-delete" title="Delete item" onclick="event.stopPropagation(); deleteCustomShoppingItem(${Number(it.id)})">✕</button>
                             </div>
                         </div>
                     `;
@@ -5182,11 +5195,11 @@
                     <div class="shop-item ${it.checked ? 'checked' : ''}" onclick="${toggleCall}">
                         <div class="shop-left">
                             <input type="checkbox" ${it.checked ? 'checked' : ''} onclick="event.stopPropagation(); ${toggleCall}">
-                            <span class="shop-name">${it.label}${amountHTML}</span>
+                            <span class="shop-name">${escapeHTML(it.label)}${amountHTML}</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.5rem;">
                             ${pricePillHTML}
-                            <div class="shop-meta">${it.meta}</div>
+                            <div class="shop-meta">${escapeHTML(it.meta)}</div>
                         </div>
                     </div>
                 `;
@@ -5265,8 +5278,8 @@
                                 ${onHandMeals.map(m => `
                                     <div class="shop-item" style="opacity: 0.85; cursor: default;">
                                         <div class="shop-left" style="flex-direction: column; align-items: flex-start; gap: 0.15rem;">
-                                            <span class="shop-name">🧊 ${m.name} <span style="font-weight: 400; font-size: 0.8rem; color: var(--muted);">(${m.dates.join(', ')})</span></span>
-                                            <span class="shop-meta" style="font-size: 0.78rem;">${m.ingredients || 'No ingredients listed'}</span>
+                                            <span class="shop-name">🧊 ${escapeHTML(m.name)} <span style="font-weight: 400; font-size: 0.8rem; color: var(--muted);">(${m.dates.join(', ')})</span></span>
+                                            <span class="shop-meta" style="font-size: 0.78rem;">${escapeHTML(m.ingredients || 'No ingredients listed')}</span>
                                         </div>
                                         <button type="button" style="padding: 0.3rem 0.65rem; min-height: 32px; font-size: 0.8rem;"
                                                 onclick="moveOnHandMealToShoppingList(${m.recipe_id}, '${jsArg(m.name)}')">
@@ -5356,11 +5369,11 @@
 
                 box.style.display = 'block';
                 const missingChips = status.missingItems.map(item =>
-                    `<span style="display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: rgba(239, 68, 68, 0.14); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35);">${withAmount(item.name, item.need)}${item.have ? ` (have ${item.have})` : ''}</span>`
+                    `<span style="display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: rgba(239, 68, 68, 0.14); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35);">${escapeHTML(withAmount(item.name, item.need))}${item.have ? ` (have ${item.have})` : ''}</span>`
                 ).join(' ');
 
                 const inStockChips = status.inStockItems.map(item =>
-                    `<span style="display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: rgba(34, 197, 94, 0.12); color: #16a34a; border: 1px solid rgba(34, 197, 94, 0.3);">✓ ${item.name} (${item.quantity} in ${item.locations})</span>`
+                    `<span style="display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: rgba(34, 197, 94, 0.12); color: #16a34a; border: 1px solid rgba(34, 197, 94, 0.3);">✓ ${escapeHTML(item.name)} (${item.quantity} in ${escapeHTML(item.locations)})</span>`
                 ).join(' ');
 
                 if (status.missing === 0) {
@@ -5540,8 +5553,6 @@
                         category: document.getElementById('rCategory').value,
                         kid_friendly: document.getElementById('rKidFriendly').checked,
                         on_hand: document.getElementById('rOnHand').checked,
-                        prep_minutes: 0,
-                        cook_minutes: 0,
                         ingredients: document.getElementById('rIng').value,
                         notes: document.getElementById('rNotes').value,
                         instructions: document.getElementById('rInstructions').value
@@ -5587,7 +5598,7 @@
                     ingContainer.innerHTML = `<ul class="recipe-ing-list">` + ingList.map(ing => `
                         <li class="recipe-ing-item" onclick="this.classList.toggle('done'); const cb = this.querySelector('input'); if(event.target !== cb) cb.checked = !cb.checked;">
                             <input type="checkbox" onclick="event.stopPropagation(); this.parentElement.classList.toggle('done');">
-                            <span>${ing}</span>
+                            <span>${escapeHTML(ing)}</span>
                         </li>
                     `).join('') + `</ul>`;
                 }
