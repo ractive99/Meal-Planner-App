@@ -5582,32 +5582,28 @@
                 renderShoppingList();
             }
 
-            function getGroceryAisle(label) {
-                const s = (label || '').toLowerCase();
-                const has = (words) => words.some(w => s.includes(w));
+            // First line that has one of the words wins, so "chicken broth" is found before "chicken".
+            // Whole words only, singular or plural. "-" means a space or nothing.
+            const AISLE_WORDS = [
+                ['🛍️ Other', 'dr pepper, ginger ale, plastic wrap, saran wrap, root beer, toilet paper, paper towel, paper plate, paper, foil, trash bag, sandwich bag, freezer bag, coffee filter, soap, detergent, dishwasher, cleaner, dog food, cat food, cat litter'],
+                ['❄️ Frozen', 'frozen, ice cream, fries, french fry, curly fry, waffle fry, tater tot, hash-brown, nugget, fish stick, popcorn chicken, corn dog, popsicle, hot pocket, pizza roll, burrito, potsticker, taquito, pierogi, pierogy, perogy, perogies, reames, reame, tv dinner, pot pie, veggie burger, black bean burger'],
+                ['🥫 Pantry & Dry Goods', 'can, canned, pizza sauce, waffle mix, pancake mix, bread-crumb, panko, everything bagel seasoning, peanut butter, almond butter, apple butter, tortilla chip, taco shell, tostada, chicken base, beef base, tuna helper, hamburger helper, chicken of the sea, mac and cheese, mac n cheese, mac & cheese, macaroni and cheese, pork and bean, pork & bean, pork n bean, graham, goldfish, cheez it, jerky, corn flake, parsley flake, fire roasted, roasted red pepper, stewed tomato, peeled tomato, coconut milk, evaporated milk, condensed milk, cheddar cheese soup, instant potato, instant mashed potato'],
+                ['🥬 Produce', 'salad mix, spring mix, slaw mix, coleslaw mix, cole slaw mix, salad kit, bagged salad, caesar salad, butternut, butter lettuce, acorn squash, spaghetti squash, green bean, bean sprout'],
+                ['🧀 Dairy & Refrigerated', 'chocolate milk, pepper jack, french onion dip, taco dip, nacho cheese dip, biscuit, crescent, cressent, pie crust, pie dough, cookie dough, pizza dough, egg roll, almond milk, oat milk, soy milk, cottage cheese, orange juice, potato salad, macaroni salad, pasta salad'],
+                ['🥫 Pantry & Dry Goods', 'broth, stock, bouillon, soup, cream of chicken, cream of mushroom, cream of celery, gravy, au jus, stuffing, stove top, stovetop, sauce, paste, powder, seasoning, rub, mix, packet, diced tomato, crushed tomato, rotel, dried, minced garlic, minced onion, black pepper, white pepper, ground pepper, lemon pepper, pepper flake, peppercorn, cayenne, paprika, garlic salt, celery salt, onion salt, ground ginger, ground mustard, salt, corn-starch, corn-meal, corn syrup, popcorn, chip, cracker, noodle, vinegar, oil, jar, pickled, banana pepper, pepperoncini, juice, jelly, jam, preserve, dressing, syrup'],
+                ['🍞 Bakery & Bread', 'bun, bread, cornbread, flatbread, sourdough, roll, tortilla, bagel, pita, english muffin, muffin, hoagie, croissant, naan, baguette, ciabatta, toast, wrap'],
+                ['🥩 Meat & Seafood', 'chicken, beef, hamburger, burger, patty, patties, steak, pork, bacon, sausage, kielbasa, keilbasa, turkey, ham, meatball, shrimp, salmon, fish, catfish, tuna, tilapia, cod, walleye, pollock, scallop, crab, lobster, hot-dog, roast, brisket, pepperoni, salami, pastrami, bologna, meat, lunch-meat, sirloin, ribeye, filet, fillet, rib, short rib, sparerib, chuck, bottom round, boston butt, drumstick, wing, brat, bratwurst, chorizo, andouille, breakfast link, frank, wiener, weiner, lamb, veal, venison'],
+                ['🥫 Pantry & Dry Goods', 'pasta, spaghetti, macaroni, penne, rotini, fettuccine, linguine, angel hair, rigatoni, farfalle, ziti, shell, orzo, lasagna, manicotti, ramen, kraft dinner, knorr, rice, quinoa, flour, sugar, alfredo, marinara, prego, ragu, pesto, queso, nacho cheese, salsa, manwich, bean, chickpea, lentil, split pea, hominy, water chestnut, bamboo shoot, green chile, green chili, chili, olive, relish, caper, pickle, sauerkraut, artichoke heart, spice, ketchup, mustard, dijon, mayo, mayonnaise, miracle whip, ranch, thousand island, worcestershire, teriyaki, a1, sriracha, hoisin, liquid smoke, cooking spray, nonstick spray, pam, baking soda, yeast, vanilla extract, cumin, oregano, cinnamon, bay leaf, bay leaves, lawry, nutmeg, turmeric, old bay, shake n bake, shake and bake, chocolate, cocoa, frosting, jello, gelatin, jiffy, bisquick, agave, honey, cereal, oat, oatmeal, granola, almond, walnut, pecan, cashew, peanut, nut, fruit snack, pop-tart, toaster pastry, ritz, saltine, pretzel, dorito, frito, cheeto, lay, marshmallow, cookie, oreo, candy, raisin, craisin, coconut, crouton, velveeta shell, shortening'],
+                ['🧀 Dairy & Refrigerated', 'milk, chocolate milk, buttermilk, cheese, cheddar, mozzarella, parmesan, colby, colby jack, monterey jack, swiss, provolone, kraft single, feta, gouda, brie, gruyere, ricotta, velveeta, butter, margarine, cream, half and half, half & half, creamer, whipped topping, cool-whip, yogurt, egg, dough, hummus, guacamole, dip, tofu, tortellini, ravioli, gnocchi'],
+                ['🥬 Produce', 'apple, banana, orange, pear, peach, nectarine, kiwi, plum, cherry, cherries, melon, watermelon, cantaloupe, mango, pineapple, grapefruit, grape, berry, berries, strawberry, strawberries, blueberry, blueberries, raspberry, raspberries, blackberry, blackberries, cranberry, cranberries, lemon, lime, avocado, lettuce, romaine, salad, mixed green, kale, arugula, spinach, cabbage, coleslaw, broccoli, cauliflower, carrot, potato, yam, onion, shallot, scallion, chive, garlic, ginger, tomato, pepper, jalapeno, serrano, celery, cucumber, squash, zucchini, eggplant, mushroom, baby bella, portobello, asparagus, brussel sprout, brussels sprout, snap pea, snow pea, pea, okra, corn, cilantro, parsley, basil, thyme, rosemary, sage, dill, mint, herb, vegetable, veggie'],
+                ['❄️ Frozen', 'pizza, waffle, california blend, puff pastry, ice'],
+                ['🥫 Pantry & Dry Goods', 'vanilla, pudding']
+            ].map(([aisle, words]) => [aisle, new RegExp('\\b(' + words.split(', ').map(w => w.replace(/-/g, ' ?')).join('|') + ')(e?s)?\\b')]);
 
-                if (has(['frozen', 'ice cream', 'fries', 'tater tot', 'waffle', 'nugget', 'pizza', 'reames'])) {
-                    return '❄️ Frozen';
-                }
-                if (has(['chicken', 'beef', 'hamburger', 'steak', 'pork', 'bacon', 'sausage', 'kielbasa', 'keilbasa', 'turkey', 'ham', 'meatball', 'shrimp', 'salmon', 'fish', 'tuna', 'hot dog', 'roast', 'brisket', 'pepperoni', 'stew meat'])) {
-                    return '🥩 Meat & Seafood';
-                }
-                if (has(['cream of ', 'soup', 'gravy', 'stuffing'])) {
-                    return '🥫 Pantry & Dry Goods';
-                }
-                if (has(['apple', 'banana', 'lettuce', 'spinach', 'broccoli', 'carrot', 'potato', 'onion', 'garlic', 'tomato', 'pepper', 'celery', 'cucumber', 'zucchini', 'mushroom', 'avocado', 'lemon', 'lime', 'berry', 'berries', 'strawberry', 'grape', 'corn', 'cilantro', 'parsley', 'ginger', 'cabbage', 'asparagus', 'green bean', 'jalapeno'])) {
-                    return '🥬 Produce';
-                }
-                if (has(['milk', 'cheese', 'cheddar', 'mozzarella', 'parmesan', 'butter', 'sour cream', 'cream cheese', 'heavy cream', 'half and half', 'yogurt', 'egg', 'biscuit', 'crescent', 'cressent', 'dough', 'hummus', 'dip'])) {
-                    return '🧀 Dairy & Refrigerated';
-                }
-                if (has(['bread', 'bun', 'roll', 'tortilla', 'bagel', 'pita', 'english muffin', 'hoagie', 'croissant'])) {
-                    return '🍞 Bakery & Bread';
-                }
-                if (has(['noodle', 'pasta', 'spaghetti', 'macaroni', 'mac n cheese', 'penne', 'rice', 'flour', 'sugar', 'oil', 'vinegar', 'sauce', 'alfredo', 'marinara', 'salsa', 'broth', 'stock', 'soup', 'gravy', 'stuffing', 'bean', 'can ', 'cans ', 'canned', 'spice', 'seasoning', 'salt', 'ketchup', 'mustard', 'mayo', 'peanut butter', 'jelly', 'cereal', 'oat', 'chip', 'dorito', 'cracker', 'crouton', 'honey', 'syrup'])) {
-                    return '🥫 Pantry & Dry Goods';
-                }
-                return '🛍️ Other';
+            function getGroceryAisle(label) {
+                const s = (label || '').toLowerCase().replace(/ñ/g, 'n').replace(/é/g, 'e').replace(/-/g, ' ');
+                const row = AISLE_WORDS.find(([, words]) => words.test(s));
+                return row ? row[0] : '🛍️ Other';
             }
 
             let cachedItemPrices = {};
