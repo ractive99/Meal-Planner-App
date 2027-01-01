@@ -1212,8 +1212,14 @@
             #starterList h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
             #starterList .checkbox-row { margin-bottom: 0.45rem; }
             #starterList small { display: block; margin-top: 0.1rem; font-size: 0.8rem; color: var(--muted); }
-            #starterAddBtn { flex: none; width: 100%; min-height: 46px; }
-            #starterAddBtn:disabled { opacity: 0.55; cursor: default; }
+            #pasteResult { overflow-y: auto; min-height: 0; margin: 0.6rem 0 0.9rem; font-size: 0.9rem; }
+            #pasteResult h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
+            #pasteResult .checkbox-row { margin-bottom: 0.45rem; }
+            #pasteResult span, #pasteResult p { overflow-wrap: anywhere; }
+            #pasteResult small { display: block; margin-top: 0.1rem; font-size: 0.8rem; color: var(--muted); }
+            #pasteText { flex: none; }
+            #starterAddBtn, #pasteUseBtn { flex: none; width: 100%; min-height: 46px; }
+            #starterAddBtn:disabled, #pasteUseBtn:disabled { opacity: 0.55; cursor: default; }
 
             /* ---------- Guided tour ---------- */
             #tour { position: fixed; inset: 0; z-index: 5000; display: none; touch-action: none; }
@@ -1369,6 +1375,7 @@
                     <h2>➕ Add New Item</h2>
                     <div class="hint">Add a breakfast, lunch, dinner, side, snack, family meal or eating out option.</div>
                     <button type="button" id="starterBtn" class="surprise-btn" style="width: 100%; margin: 0.6rem 0 0.9rem; min-height: 44px;" onclick="openStarterMeals()">🍽️ Pick from Starter Meals</button>
+                    <button type="button" id="pasteBtn" class="surprise-btn" style="width: 100%; margin: 0 0 0.9rem; min-height: 44px;" onclick="openPasteRecipe()">📋 Paste a Recipe</button>
                     <form class="form-group" onsubmit="addRecipe(event)">
                         <div>
                             <label>Category / Color *</label>
@@ -1801,6 +1808,20 @@
                 <div class="hint">Tick the meals you make. You can change their ingredients later.</div>
                 <div id="starterList" onchange="countStarterMeals()"></div>
                 <button type="button" class="primary" id="starterAddBtn" onclick="addStarterMeals()"></button>
+            </div>
+        </div>
+
+        <!-- Paste a recipe: copied text in, filled-in form out -->
+        <div class="modal-backdrop" id="pasteModal" onclick="if (event.target === this) closePasteRecipe()">
+            <div class="modal starter-modal" role="dialog" aria-modal="true" aria-labelledby="pasteTitle">
+                <div class="modal-header">
+                    <h2 id="pasteTitle">📋 Paste a Recipe</h2>
+                    <button type="button" onclick="closePasteRecipe()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
+                </div>
+                <div class="hint">On the recipe's page, copy from its name down to the last step. Then paste it here.</div>
+                <textarea id="pasteText" rows="5" aria-label="Recipe text" placeholder="Paste here" oninput="showPastedRecipe()"></textarea>
+                <div id="pasteResult"></div>
+                <button type="button" class="primary" id="pasteUseBtn" onclick="usePastedRecipe()"></button>
             </div>
         </div>
 
@@ -5901,6 +5922,208 @@
                 await loadAll();
                 switchTab('meals');
                 showToast(`Added ${picked.length} meal${picked.length === 1 ? '' : 's'} ✓`);
+            }
+
+            // ---------- Paste a recipe ----------
+            // Shopping counts things you buy, so "2 large eggs" and "2 cans of beans" count as 2, while
+            // "2 cups flour" only means flour is needed. The full amounts are kept with the steps.
+            const BOUGHT = 'cans?|tins?|jars?|packages?|pkgs?|packets?|packs?|box(?:es)?|bags?|bottles?|cartons?|containers?|pounds?|lbs?|loaf|loaves|heads?|bunch(?:es)?|blocks?|wedges?';
+            const MEASURED = 'cups?|c|tablespoons?|tbsps?|tbs|teaspoons?|tsps?|t|fluid ounces?|fl\\.? oz|ounces?|oz|grams?|g|kilograms?|kg|milliliters?|millilitres?|ml|liters?|litres?|l|quarts?|qts?|pints?|pts?|gallons?|pinch(?:es)?|dash(?:es)?|cloves?|sprigs?|stalks?|ribs?|slices?|sticks?|handfuls?|splash(?:es)?|drizzles?|drops?|knobs?|inch(?:es)?|pieces?|leaf|leaves';
+            const SIZE_WORDS = 'small[- ]to[- ]medium|extra[- ]large|large|medium(?:[- ]sized?)?|small|heaping|heaped|level|scant|about|approximately|fresh|freshly|finely|thinly|thickly|roughly|coarsely|lightly|very|ripe|boneless|skinless|skin[- ]on|bone[- ]in|packed|minced|sliced|cubed|grated|melted|softened|beaten|peeled|trimmed|rinsed|drained';
+            const CUT_WORDS = 'chopped|minced|sliced|diced|cubed|grated|shredded|melted|softened|beaten|peeled|crushed|divided|trimmed|rinsed|drained|optional';
+            const STAPLE = /^((warm|hot|cold|boiling|ice|lukewarm) )?water$|^((kosher|sea|table|black|white|ground|cracked|flaky|fine|coarse) )*(salt|pepper|peppercorns)$/i;
+
+            function tidyLine(line) {
+                const marks = { '¼': '1/4', '½': '1/2', '¾': '3/4', '⅓': '1/3', '⅔': '2/3', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8', '⅕': '1/5', '⅖': '2/5', '⅗': '3/5', '⅘': '4/5', '⅙': '1/6', '⅚': '5/6' };
+                return line.replace(/[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]/g, f => ` ${marks[f]} `).replace(/⁄/g, '/')
+                    .replace(/[\u200b-\u200d\ufeff\ufe0f]/g, '').replace(/\s+/g, ' ').replace(/ ([,.;)])/g, '$1').replace(/\( /g, '(').trim()
+                    .replace(/^(?:[▢☐□◻✓✔•●○◦▪■*·–—-]|\[ ?\])+\s*/, '').trim();
+            }
+
+            // "2 large eggs, beaten" gives Eggs, 2. Null if no food is left on the line.
+            function readIngredient(line) {
+                let text = tidyLine(line).replace(/\([^()]*\)/g, ' ').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+                const own = parseAmount(text); // the app's own "Hamburger x2"
+                if (!/^[\d.]/.test(text) && own.name !== text) return { name: own.name, qty: own.qty, counted: true };
+
+                text = text.replace(/^(\d+)(?:-| and | & )(\d\/\d)/i, '$1 $2').replace(/^(?:an?|one)\s+/i, '1 ').replace(/^half (?:an? )?/i, '1/2 ')
+                    .replace(/^two\s/i, '2 ').replace(/^three\s/i, '3 ').replace(/^four\s/i, '4 ');
+                const take = rx => { const m = text.match(new RegExp(`^(?:${rx})`, 'i')); if (m) text = text.slice(m[0].length).trim(); return m; };
+                let qty = 1, counted = false;
+                let amount = take(`(${AMOUNT})(?:\\s*(?:-|–|—|to|or)\\s*(${AMOUNT}))?(?![\\d/])\\s*(?:[x×]\\s+)?`);
+                if (amount) {
+                    qty = readAmount(amount[2] || amount[1]);
+                    counted = true;
+                    // The size of a can or pack: "1 14.5-ounce can", "2 x 400g tins".
+                    take(`[x×]?\\s*(?:${AMOUNT})[- ]?(?:ounces?|oz|grams?|g|ml|lbs?|pounds?)\\b\\.?[- ]*(?=(?:\\w+ )?(?:${BOUGHT})\\b)`);
+                }
+                take(`(?:(?:${SIZE_WORDS})\\b[,\\s]*)+(?=(?:${BOUGHT}|${MEASURED})\\b)`);
+                const pack = amount && take(`(?:${BOUGHT})\\b\\.?`);
+                if (!pack && take(`(?:${MEASURED})\\b\\.?(?!-)`)) {
+                    counted = false;
+                    take(`(?:\\s*(?:/|\\+|plus|or)\\s*(?:${AMOUNT})\\s*(?:${MEASURED}|${BOUGHT})\\b\\.?)+`); // "200g / 7oz", "1 cup plus 2 tbsp"
+                    const inside = take(`(${AMOUNT})(?=\\s+[a-z])`); // "24 oz 3 large chicken breasts"
+                    if (inside) { qty = readAmount(inside[1]); counted = true; }
+                }
+                take('of\\b');
+                take(`(?:the )?(?:juice|zest)(?: and (?:juice|zest))? (?:of|from)\\b(?: (?:an?|one|half an?|${AMOUNT}))?`);
+                take(`(?:(?:${SIZE_WORDS}${pack ? '' : '|diced|chopped|\\d+[- ]inch'})\\b(?:\\s*,\\s*|\\s+and\\s+|\\s*))+(?=\\w)`);
+                text = text.replace(/^optional:\s*/i, '').replace(/^(?:(?:un)?salted|low[- ]sodium|yellow|white|red|green|hot|sweet|plain|whole|dry)\s*(?:,|\sor\s)\s*(?=\S+ \S)/i, ''); // "red or yellow peppers"
+                text = text.split(/\s*[,;:*]|\s+[-–—+]\s+|\s+(?:or|plus|for|to taste|as needed|if needed|such as|at room|cut|(?:sliced|halved|chopped|torn) (?:in|into|to)|about|from|with|until)\b/i)[0];
+                text = text.replace(new RegExp(`(?:\\s+(?:and\\s+)?(?:${CUT_WORDS}|finely|thinly|roughly|freshly|coarsely))+$`, 'i'), '');
+                if (/\s(cloves?|stalks?|sprigs?)$|celery ribs?$/i.test(text) && !/^(whole|ground) /i.test(text)) { text = text.replace(/\s\w+$/, ''); counted = false; }
+                text = text.replace(/[.\s]+$/, '').trim();
+                if (!/\p{L}{2}/u.test(text)) return null;
+                return { name: text[0].toUpperCase() + text.slice(1), qty: counted && qty > 0 ? qty : 1, counted };
+            }
+
+            const ING_HEAD = /^(?:the )?ingredients?(?: list)?\b.{0,25}$/i;
+            const STEP_HEAD = /^(?:(?:cooking|recipe|step[- ]by[- ]step) )?(?:instructions?|directions?|method|steps|preparation|how to make(?: it| this)?)\s*:?$/i;
+            const END_HEAD = /^(?:(?:recipe|cook'?s|chef'?s) )?(?:notes?|tips?|nutrition(?:al)?\b.{0,20}|video|equipment|storage|faqs?|comments?|reviews?|(?:did|have) you (?:make|made|tr).*|(?:tried|love|rate) this.*|you (?:may|might) also.*|more .*recipes|related.*|nutrition facts.*|calories\b.*|keywords?\b.*|leave a .*|questions?\b.{0,20}|like this recipe.*|special equipment|links|last step|recipe from .*|see how we .*|newsletter|subscribe.*|sign in|serving suggestions?|comments?,.*|advertise.*|privacy.*)\s*:?$/i;
+            const JUNK = /^(?:jump to|skip to|back to|view all|print|pin|save|share|rate|email|facebook|pinterest|yummly|advertisement|ad$|cook mode|keep the screen|minutes$|prevent your screen|us customary|metric|scale|deselect|select all|(?:[\d/]+\s?x\s*)+$|(?:prep|cook|total|active|inactive|additional|chill|rest|marinating|resting|bake)(?:ping|ing)?\s*time|servings?|serves|yields?|makes|course|cuisine|author|by |photo|posted|published|updated|from \d|[\d.]+ (?:from|stars?|ratings?|reviews?)|home$|menu$|search$|recipes?$|[\d.,()\s★☆]+(?:ratings?|reviews?|photos?)?$|dotdash|https?:|units\b|us$|text ingredients|shop (?:recipe|ingredients)|add to |for \d+ servings|serious eats \/|\d+ (?:mins?|minutes?|hours?|hrs?)\b.{0,15}$)/i;
+
+            // Finds the name, ingredient lines and steps in text copied from a recipe page.
+            function readRecipe(text) {
+                let lines = String(text || '').split(/\r?\n/).map(tidyLine).flatMap(l => {
+                    const m = l.match(/^(ingredients|instructions|directions|method|steps)\s*:\s*(.+)$/i); // all on one line
+                    return m ? [m[1], ...(/^ing/i.test(m[1]) ? m[2].split(/,\s+/) : [m[2]])] : [l];
+                }).filter(Boolean);
+                // Some pages copy the amount, or the amount and unit, onto a line of its own.
+                const lone = new RegExp(`^(?:${AMOUNT})\\s*(?:(?:${BOUGHT}|${MEASURED})\\.?)?$`, 'i');
+                const starts = new RegExp(`^(?:(?:${AMOUNT})|an? |one |two |three |half )`, 'i');
+                const looksLikeFood = l => starts.test(l) && !/^\d+[.)]\s/.test(l) && l.length < 110 && !JUNK.test(l);
+
+                // A blog can say "Ingredients" several times. The recipe itself is the part with the most amounts.
+                const ends = (l, n) => STEP_HEAD.test(l) || (n && END_HEAD.test(l)); // a "Nutrition" tab can sit right under "Ingredients"
+                let from = -1, best = -1;
+                lines.forEach((l, i) => {
+                    if (!ING_HEAD.test(l)) return;
+                    let n = 0;
+                    for (let j = i + 1; j < lines.length && !ends(lines[j], n) && !ING_HEAD.test(lines[j]); j++) if (starts.test(lines[j])) n++;
+                    if (n >= best) { best = n; from = i; }
+                });
+
+                let food = [], steps = [], before;
+                if (from >= 0) {
+                    before = lines.slice(0, from);
+                    let i = from + 1;
+                    for (; i < lines.length && !ends(lines[i], food.length); i++) if (!END_HEAD.test(lines[i])) food.push(lines[i]);
+                    while (i < lines.length && !STEP_HEAD.test(lines[i])) i++;
+                    for (i++; i < lines.length && !END_HEAD.test(lines[i]) && !ING_HEAD.test(lines[i]); i++) steps.push(lines[i]);
+                    // No heading over the steps: they start at "1. ..." or the first long sentence.
+                    if (!steps.length) {
+                        const at = food.findIndex(l => /^(?:step )?\d+[.):]\s/i.test(l) || (l.length > 60 && /[.!]$/.test(l) && !starts.test(l)));
+                        if (at >= 0) steps = food.splice(at);
+                    }
+                } else {
+                    const head = lines.findIndex(l => STEP_HEAD.test(l));
+                    const end = head >= 0 ? head : lines.length;
+                    const first = lines.findIndex((l, i) => i < end && (looksLikeFood(l) || lone.test(l)));
+                    before = lines.slice(0, first < 0 ? end : first);
+                    const rest = first < 0 ? [] : lines.slice(first, end);
+                    const at = head >= 0 ? -1 : rest.findIndex(l => /^(?:step )?\d+[.):]\s/i.test(l) || (l.length > 60 && !starts.test(l)) || (/[.!]$/.test(l) && !starts.test(l) && l.split(' ').length > 4));
+                    food = at < 0 ? rest : rest.slice(0, at);
+                    steps = head >= 0 ? lines.slice(head + 1) : (at < 0 ? [] : rest.slice(at));
+                    const stop = steps.findIndex(l => END_HEAD.test(l));
+                    if (stop >= 0) steps = steps.slice(0, stop);
+                }
+
+                const joined = [];
+                food.forEach(l => {
+                    const last = joined.length - 1;
+                    if (last >= 0 && lone.test(joined[last])) joined[last] += ' ' + l;
+                    else if (last >= 0 && new RegExp(`^(?:(?:finely|thinly|roughly|coarsely) )?(?:${CUT_WORDS})$`, 'i').test(l)) joined[last] += ', ' + l; // "chopped" on its own line
+                    else joined.push(l);
+                });
+                const found = new Map();
+                const shouted = l => l === l.toUpperCase() && !/\d/.test(l); // "FOR TOPPING" over part of the list
+                const allCaps = joined.filter(shouted).length * 2 > joined.length;
+                const foodLines = joined.filter(l => (allCaps || !shouted(l)) && !JUNK.test(l) && !/:$/.test(l) && !/^for (?:the|serving|topping|garnish|filling)\b/i.test(l) && !lone.test(l) && l.length < 160);
+                foodLines.forEach(l => {
+                    const both = /^.{0,25}\bsalt (?:and|&) .{0,25}pepper\b/i.test(tidyLine(l)) ? ['Salt', 'Pepper'] : [l];
+                    both.map(readIngredient).filter(Boolean).forEach(ing => {
+                        const key = itemKey(ing.name), seen = found.get(key);
+                        if (!seen) { found.set(key, { ...ing, from: l, staple: STAPLE.test(ing.name) }); return; }
+                        seen.qty = seen.counted && ing.counted ? roundQty(seen.qty + ing.qty) : Math.max(seen.qty, ing.qty);
+                        if (seen.from !== l) seen.from += ' + ' + l;
+                    });
+                });
+
+                steps = steps.map(l => l.replace(/^(?:step\s*)?\d+\s*[.):]\s*(?=\D)|^step\s*\d+\s*[-–—]?\s*/i, '').trim())
+                    .filter(l => /\p{L}{2}/u.test(l) && !JUNK.test(l) && !/^(?:\p{Lu}[\p{L}.'’-]+\s){1,2}\p{Lu}[\p{L}'’-]+$/u.test(l)); // and photo credits
+
+                // The name is the first line that looks like one. With a whole page pasted, menus come first,
+                // so take the line whose words come up most in the recipe, and the last of those.
+                const titles = before.map(l => l.replace(/^(?:recipe|title|name)\s*:\s*/i, '')).filter(l => l.length > 2 && l.length < 80 && !/[.!?:]$/.test(l) && !JUNK.test(l) && !END_HEAD.test(l) && /\p{L}{3}/u.test(l));
+                let name = titles.find((t, i) => titles.indexOf(t) !== i) || titles[0] || '';
+                if (titles.length > 6) {
+                    const words = t => itemKey(t.replace(/[^\p{L}\s]/gu, ' ')).split(' ').filter(w => w.length > 3 && !/^(with|recipe|make|best|easy|your|this|home|more|from|ingredient)$/.test(w));
+                    const inRecipe = new Set(words([...foodLines, ...steps].join(' ')));
+                    const count = new Map();
+                    titles.forEach(t => count.set(t.toLowerCase(), (count.get(t.toLowerCase()) || 0) + 1));
+                    let top = 0;
+                    titles.forEach(t => {
+                        const all = words(t), hits = all.filter(w => inRecipe.has(w)).length;
+                        const score = all.length > 1 ? hits * hits / all.length + (hits && count.get(t.toLowerCase()) > 1 ? 1 : 0) : 0;
+                        if (score && score >= top) { top = score; name = t; }
+                    });
+                }
+                return { name, foodLines, ingredients: [...found.values()], steps };
+            }
+
+            let pastedRecipe = null;
+
+            function openPasteRecipe() {
+                document.getElementById('pasteText').value = '';
+                showPastedRecipe();
+                document.getElementById('pasteModal').classList.add('open');
+                document.getElementById('pasteText').focus();
+            }
+
+            function closePasteRecipe() {
+                document.getElementById('pasteModal').classList.remove('open');
+            }
+
+            function showPastedRecipe() {
+                const text = document.getElementById('pasteText').value.trim();
+                const box = document.getElementById('pasteResult');
+                const btn = document.getElementById('pasteUseBtn');
+                pastedRecipe = readRecipe(text);
+                const { name, ingredients, steps } = pastedRecipe;
+                btn.disabled = !(ingredients.length || steps.length);
+                btn.textContent = btn.disabled ? 'Paste a recipe first' : 'Fill In the Form';
+                if (btn.disabled) {
+                    box.innerHTML = !text ? '' : `<p>${/^https?:\S+$/i.test(text)
+                        ? 'That is a link. Open it, copy the recipe itself, and paste that here.'
+                        : 'No ingredients or steps found yet. Include the ingredient list, with one ingredient on each line.'}</p>`;
+                    return;
+                }
+                box.innerHTML = `<strong>${escapeHTML(name || 'No name found')}</strong>
+                    <h3>Ingredients (${ingredients.length})</h3>
+                    <div class="hint">Untick anything you never need to buy.</div>`
+                    + ingredients.map((ing, i) => `
+                        <label class="checkbox-row">
+                            <input type="checkbox" value="${i}"${ing.staple ? '' : ' checked'}>
+                            <span>${escapeHTML(withAmount(ing.name, ing.qty))}<small>${escapeHTML(ing.from)}</small></span>
+                        </label>`).join('')
+                    + `<h3>Steps (${steps.length})</h3>` + (steps.length ? steps.map((s, i) => `<p>${i + 1}. ${escapeHTML(s)}</p>`).join('') : '<p>No steps found. You can type them in yourself.</p>');
+                box.scrollTop = 0;
+            }
+
+            // Nothing is saved here: it goes into the Add New Item form, to check and then add.
+            function usePastedRecipe() {
+                const { name, foodLines, ingredients, steps } = pastedRecipe;
+                const picked = [...document.querySelectorAll('#pasteResult input:checked')].map(box => ingredients[box.value]);
+                document.getElementById('rName').value = name;
+                document.getElementById('rIng').value = picked.map(ing => withAmount(ing.name, ing.qty)).join(', ');
+                document.getElementById('rInstructions').value = [
+                    foodLines.length ? 'Ingredients:\n' + foodLines.map(l => `- ${l}`).join('\n') : '',
+                    steps.length ? 'Steps:\n' + steps.map((s, i) => `${i + 1}. ${s}`).join('\n') : ''
+                ].filter(Boolean).join('\n\n');
+                closePasteRecipe();
+                document.getElementById('addMealName').scrollIntoView({ block: 'center' });
+                if (!name) document.getElementById('rName').focus();
+                showToast('Check it over, then tap + Add to Library');
             }
 
             // ---------- Guided tour ----------
