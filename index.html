@@ -1769,6 +1769,7 @@
                     <button type="button" onclick="closeLeftovers()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
                 </div>
                 <div class="hint">When will you eat them? Leftovers add nothing to the shopping list.</div>
+                <div id="leftoverAsBox" style="margin: 0.6rem 0 0.9rem;"></div>
                 <div id="leftoverDays"></div>
             </div>
         </div>
@@ -3075,6 +3076,7 @@
 
                     const candidates = db.recipes.filter(function(r) {
                         const cat = categoryOf(r);
+                        if (leftoversIn(r.ingredients).length) return false; // needs another meal the day before
                         return (cat === 'dinner' || (body.include_family && cat === 'family')) && (!body.kid_friendly_only || r.kid_friendly);
                     });
                     if (!candidates.length) return jsonResp({ detail: 'No meals match those choices.' }, 400);
@@ -4093,6 +4095,14 @@
                 const meal = allPlanItems.find(p => p.plan_item_id === planItemId);
                 if (!meal) return;
                 document.getElementById('leftoverTitle').textContent = `🥡 Leftover ${meal.name}`;
+                const madeFrom = recipes.filter(x => x.id !== meal.recipe_id && leftoversIn(x.ingredients).length).sort((a, b) => a.name.localeCompare(b.name));
+                document.getElementById('leftoverAsBox').innerHTML = (madeFrom.length ? `
+                    <label for="leftoverAs">Eat them as</label>
+                    <select id="leftoverAs" style="width: 100%;">
+                        <option value="">${escapeHTML(meal.name)} again</option>
+                        ${madeFrom.map(x => `<option value="${Number(x.id)}">${escapeHTML(x.name)}</option>`).join('')}
+                    </select>` : '')
+                    + `<div class="hint" style="margin: 0.45rem 0 0;">Turning them into a different meal? In that meal's ingredients, write <strong>Leftover</strong> first, like "Leftover ${escapeHTML(meal.name)}, Bread". ${madeFrom.length ? '' : 'Then you can pick it here.'}</div>`;
                 const [y, m, d] = meal.plan_date.split('-').map(Number), now = new Date();
                 const first = new Date(Math.max(new Date(y, m - 1, d + 1), new Date(now.getFullYear(), now.getMonth(), now.getDate())));
                 document.getElementById('leftoverDays').innerHTML = [0, 1, 2, 3].map(i => {
@@ -4110,14 +4120,17 @@
 
             async function addLeftovers(planItemId, iso, slot) {
                 const meal = allPlanItems.find(p => p.plan_item_id === planItemId);
+                const as = recipes.find(x => x.id === Number(document.getElementById('leftoverAs')?.value));
                 closeLeftovers();
                 if (!meal) return;
                 await window.offlineApiFetch(`/api/plan?user_id=${currentUserId}`, {
                     method: 'POST',
-                    body: JSON.stringify({ plan_date: iso, slot, who: meal.who, category: meal.category, custom_label: `Leftovers: ${meal.name}`, leftover_of: meal.recipe_id })
+                    body: JSON.stringify(Object.assign({ plan_date: iso, slot, who: meal.who }, as
+                        ? { recipe_id: as.id } // a meal of its own, which still needs its other ingredients
+                        : { category: meal.category, custom_label: `Leftovers: ${meal.name}`, leftover_of: meal.recipe_id }))
                 });
                 await loadAll();
-                showToast(`Leftovers added to ${formatFriendlyDate(iso)} ✓`);
+                showToast(`${as ? as.name : 'Leftovers'} added to ${formatFriendlyDate(iso)} ✓`);
             }
 
             function askMealTime(iso) {
@@ -4321,7 +4334,7 @@
                     total: ings.length,
                     matched,
                     missing,
-                    ready: missing === 0 && ings.length > 0,
+                    ready: missing === 0 && !leftoversIn(recipe.ingredients).length, // the pantry can't tell if there are leftovers
                     missingItems,
                     inStockItems
                 };
@@ -4619,6 +4632,7 @@
                             ${!SLOTS.includes(cat) ? `<div class="scheduled-badge">${CATEGORY_LABELS[cat] || 'Meal'}</div>` : ''}
                             <div class="scheduled-title">${item.leftover_of ? '🥡 ' : ''}${starPrefix}${escapeHTML(item.name)}</div>
                             ${item.who ? `<div class="scheduled-who">👤 ${escapeHTML(whoNames(item.who))}</div>` : ''}
+                            ${leftoversIn(item.ingredients).length ? `<div class="scheduled-who">🥡 Uses ${escapeHTML(leftoversIn(item.ingredients).join(', ').toLowerCase())}</div>` : ''}
                             ${item.notes ? `<div class="scheduled-notes">📝 ${escapeHTML(item.notes)}</div>` : ''}
                         </div>
                     `;
@@ -4798,10 +4812,14 @@
                 }).join(' ');
             }
 
-            // One entry per ingredient; an ingredient listed twice is added together.
+            // "Leftover roast beef" comes from an earlier meal, so it is never bought or taken from the pantry.
+            const isLeftover = name => /^left[- ]?overs?\b/i.test(name);
+            const leftoversIn = text => String(text || '').split(',').map(s => parseAmount(s).name).filter(isLeftover);
+
+            // One entry per ingredient to buy; an ingredient listed twice is added together.
             function parseIngredients(text) {
                 const byKey = new Map();
-                String(text || '').split(',').map(s => parseAmount(s)).filter(ing => ing.name).forEach(ing => {
+                String(text || '').split(',').map(s => parseAmount(s)).filter(ing => ing.name && !isLeftover(ing.name)).forEach(ing => {
                     const seen = byKey.get(ing.key);
                     if (seen) seen.qty = roundQty(seen.qty + ing.qty);
                     else byKey.set(ing.key, ing);
@@ -6205,7 +6223,7 @@
                   tips: ['Can Make Now shows meals you already have everything for.', 'Tap a meal to change it or put it on a day.'] },
                 { tab: 'menu', show: ['.day-col.today .add-meal-btn'], title: 'Plan your days',
                   text: 'Tap + Add meal on any day, choose breakfast, lunch, dinner or snack, then pick the meal.',
-                  tips: ['To move a meal, hold it and drag it to another day.', 'Ordering in instead? Tap 🍔 on the meal. It swaps to takeout and keeps the meal for another day.'] },
+                  tips: ['To move a meal, hold it and drag it to another day.', 'Ordering in instead? Tap 🍔 on the meal. It swaps to takeout and keeps the meal for another day.', 'Cooking extra? Tap 🥡 on the meal to plan the leftovers.'] },
                 { tab: 'menu', show: ['#menuHeaderActions'], title: 'See more days, or get ideas',
                   text: 'Show 1, 2 or 4 weeks at a time. Your shopping list covers the same weeks.',
                   tips: ['Surprise Me fills days that have no dinner with dinners from your own meals.'] },
