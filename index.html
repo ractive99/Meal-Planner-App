@@ -1414,7 +1414,7 @@
                         </label>
                         <div>
                             <label>Ingredients (separate with commas, add x2 if you need two)</label>
-                            <input type="text" id="rIng" placeholder="Pasta, Hamburger x2, parmesan">
+                            <input type="text" id="rIng" placeholder="Pasta, Hamburger x2, Butter or Margarine">
                         </div>
                         <div>
                             <label>Reminder Notes</label>
@@ -1657,6 +1657,10 @@
                             <option value="snack">Snack</option>
                     </select>
                     <div class="who-row" id="plannedWhoRow"></div>
+                    <label class="checkbox-row" id="plannedLeftoversRow" style="margin-top: 0.5rem;">
+                        <input type="checkbox" id="plannedLeftovers" onchange="renderModalPantryStatus(); savePlannedDetails()">
+                        <span id="plannedLeftoversText"></span>
+                    </label>
                 </div>
 
                 <div class="quick-schedule-box">
@@ -1704,7 +1708,7 @@
                     </label>
                     <div>
                         <label>Ingredients (separate with commas, add x2 if you need two)</label>
-                        <input type="text" id="editIng" placeholder="Pasta, Hamburger x2, parmesan" oninput="renderModalPantryStatus()">
+                        <input type="text" id="editIng" placeholder="Pasta, Hamburger x2, Butter or Margarine" oninput="renderModalPantryStatus()">
                     </div>
                     <div>
                         <label>Reminder Notes</label>
@@ -1762,6 +1766,17 @@
 
         <!-- Surprise Me Auto-Fill Modal -->
         <!-- Which meal of the day to add -->
+        <div class="modal-backdrop" id="whichModal" onclick="if (event.target === this) closeWhichBought()">
+            <div class="modal" style="max-width: 420px;" role="dialog" aria-modal="true" aria-labelledby="whichTitle">
+                <div class="modal-header">
+                    <h2 id="whichTitle">Which one did you get?</h2>
+                    <button type="button" onclick="closeWhichBought()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
+                </div>
+                <div id="whichRows"></div>
+                <button type="button" class="primary" style="width: 100%; min-height: 46px;" onclick="confirmWhichBought()">📦 Move to Pantry</button>
+            </div>
+        </div>
+
         <div class="modal-backdrop" id="leftoverModal" onclick="if (event.target === this) closeLeftovers()">
             <div class="modal" style="max-width: 420px;" role="dialog" aria-modal="true" aria-labelledby="leftoverTitle">
                 <div class="modal-header">
@@ -2383,13 +2398,18 @@
             function ingredientsUsed(db, meal) {
                 const recipe = db.recipes.find(r => Number(r.id) === Number(meal.recipe_id));
                 const used = [];
-                parseIngredients(recipe && recipe.ingredients).forEach(ing => {
+                const taken = {};
+                parseIngredients(recipe && recipe.ingredients, meal.from_leftovers).forEach(ing => {
                     let left = ing.qty;
+                    const stock = item => roundQty((Number(item.quantity) || 0) - (taken[item.id] || 0));
                     // The same item can be in more than one place, such as freezer and fridge.
-                    db.pantry.filter(x => itemKey(x.name) === ing.key).forEach(item => {
-                        const amount = Math.min(left, Number(item.quantity) || 0);
+                    const items = db.pantry.filter(x => keysFor(ing.key).includes(itemKey(x.name)));
+                    if (isChoice(ing.key)) items.sort((a, b) => (stock(b) >= left) - (stock(a) >= left)); // one that covers it, if there is one
+                    items.forEach(item => {
+                        const amount = Math.min(left, stock(item));
                         if (amount <= 0) return;
                         left = roundQty(left - amount);
+                        taken[item.id] = (taken[item.id] || 0) + amount;
                         used.push(`${item.id}:${amount}`);
                     });
                 });
@@ -2936,6 +2956,7 @@
                             plan_item_id: pid,
                             recipe_id: Number(p.recipe_id) || 0,
                             leftover_of: Number(p.leftover_of) || 0,
+                            from_leftovers: p.from_leftovers ? 1 : 0,
                             plan_date: d,
                             user_id: Number(p.user_id || qUserId),
                             name: resolvedName,
@@ -2973,6 +2994,7 @@
                         who: body.who || '',
                         custom_label: body.custom_label || '',
                         leftover_of: Number(body.leftover_of) || 0,
+                        from_leftovers: body.from_leftovers ? 1 : 0,
                         name: resolvedName,
                         recipe_name: resolvedName
                     };
@@ -2992,6 +3014,10 @@
                     }
                     if (entry && body.slot) entry.slot = body.slot;
                     if (entry && body.who !== undefined) entry.who = body.who;
+                    if (entry && body.from_leftovers !== undefined && Boolean(body.from_leftovers) !== Boolean(entry.from_leftovers)) {
+                        returnIngredients(db, entry); // an earlier meal is then worked out again
+                        entry.from_leftovers = body.from_leftovers ? 1 : 0;
+                    }
                     if (entry) saveDB(db);
                     return jsonResp({ status: 'moved' }, 200);
                 }
@@ -3076,7 +3102,7 @@
 
                     const candidates = db.recipes.filter(function(r) {
                         const cat = categoryOf(r);
-                        if (leftoversIn(r.ingredients).length) return false; // needs another meal the day before
+                        if (leftoversIn(r.ingredients, true).length) return false; // needs another meal the day before
                         return (cat === 'dinner' || (body.include_family && cat === 'family')) && (!body.kid_friendly_only || r.kid_friendly);
                     });
                     if (!candidates.length) return jsonResp({ detail: 'No meals match those choices.' }, 400);
@@ -4102,7 +4128,7 @@
                         <option value="">${escapeHTML(meal.name)} again</option>
                         ${madeFrom.map(x => `<option value="${Number(x.id)}">${escapeHTML(x.name)}</option>`).join('')}
                     </select>` : '')
-                    + `<div class="hint" style="margin: 0.45rem 0 0;">Turning them into a different meal? In that meal's ingredients, write <strong>Leftover</strong> first, like "Leftover ${escapeHTML(meal.name)}, Bread". ${madeFrom.length ? '' : 'Then you can pick it here.'}</div>`;
+                    + `<div class="hint" style="margin: 0.45rem 0 0;">Turning them into a different meal? In that meal's ingredients, write <strong>Leftover</strong> first, like "Leftover ${escapeHTML(meal.name)}, Bread". If you sometimes make it without leftovers, write "${escapeHTML(meal.name)} or Leftover ${escapeHTML(meal.name)}". ${madeFrom.length ? '' : 'Then you can pick it here.'}</div>`;
                 const [y, m, d] = meal.plan_date.split('-').map(Number), now = new Date();
                 const first = new Date(Math.max(new Date(y, m - 1, d + 1), new Date(now.getFullYear(), now.getMonth(), now.getDate())));
                 document.getElementById('leftoverDays').innerHTML = [0, 1, 2, 3].map(i => {
@@ -4126,7 +4152,7 @@
                 await window.offlineApiFetch(`/api/plan?user_id=${currentUserId}`, {
                     method: 'POST',
                     body: JSON.stringify(Object.assign({ plan_date: iso, slot, who: meal.who }, as
-                        ? { recipe_id: as.id } // a meal of its own, which still needs its other ingredients
+                        ? { recipe_id: as.id, from_leftovers: 1 } // a meal of its own, which still needs its other ingredients
                         : { category: meal.category, custom_label: `Leftovers: ${meal.name}`, leftover_of: meal.recipe_id }))
                 });
                 await loadAll();
@@ -4307,7 +4333,7 @@
                 if (Boolean(recipe.on_hand)) {
                     return { total: 1, matched: 1, missing: 0, ready: true, onHand: true, missingItems: [], inStockItems: [] };
                 }
-                const ings = parseIngredients(recipe.ingredients);
+                const ings = parseIngredients(recipe.ingredients, recipe.from_leftovers);
                 if (ings.length === 0) {
                     return { total: 0, matched: 0, missing: 0, ready: false, missingItems: [], inStockItems: [] };
                 }
@@ -4316,8 +4342,9 @@
                 const missingItems = [];
                 const inStockItems = [];
                 ings.forEach(ing => {
-                    const entry = stockMap[ing.key];
-                    const have = entry ? entry.quantity : 0;
+                    const entry = stockFor(stockMap, ing.key);
+                    const have = entry.quantity;
+                    takeStock(stockMap, ing.key, ing.qty);
                     if (have >= ing.qty) {
                         matched += 1;
                         inStockItems.push({
@@ -4334,7 +4361,7 @@
                     total: ings.length,
                     matched,
                     missing,
-                    ready: missing === 0 && !leftoversIn(recipe.ingredients).length, // the pantry can't tell if there are leftovers
+                    ready: missing === 0 && !leftoversIn(recipe.ingredients, true).length, // the pantry can't tell if there are leftovers
                     missingItems,
                     inStockItems
                 };
@@ -4632,7 +4659,7 @@
                             ${!SLOTS.includes(cat) ? `<div class="scheduled-badge">${CATEGORY_LABELS[cat] || 'Meal'}</div>` : ''}
                             <div class="scheduled-title">${item.leftover_of ? '🥡 ' : ''}${starPrefix}${escapeHTML(item.name)}</div>
                             ${item.who ? `<div class="scheduled-who">👤 ${escapeHTML(whoNames(item.who))}</div>` : ''}
-                            ${leftoversIn(item.ingredients).length ? `<div class="scheduled-who">🥡 Uses ${escapeHTML(leftoversIn(item.ingredients).join(', ').toLowerCase())}</div>` : ''}
+                            ${leftoversIn(item.ingredients, !item.from_leftovers).length ? `<div class="scheduled-who">🥡 Uses ${escapeHTML(leftoversIn(item.ingredients, !item.from_leftovers).join(', ').toLowerCase())}</div>` : ''}
                             ${item.notes ? `<div class="scheduled-notes">📝 ${escapeHTML(item.notes)}</div>` : ''}
                         </div>
                     `;
@@ -4802,6 +4829,8 @@
             // comparing, never shown: some results aren't real words ("cooky" for cookie and cookies).
             const ODD_PLURALS = { leaves: 'leaf', loaves: 'loaf', halves: 'half', kiwis: 'kiwi' };
             function itemKey(name) {
+                const either = choicesIn(name);
+                if (either.length > 1) return either.map(itemKey).sort().join(' or '); // in any order
                 return String(name || '').toLowerCase().trim().split(/\s+/).map(word => {
                     if (ODD_PLURALS[word]) return ODD_PLURALS[word];
                     if (/^.{0,2}$|(ss|us|is)$/.test(word)) return word;                  // swiss, hummus
@@ -4812,19 +4841,57 @@
                 }).join(' ');
             }
 
+            // "Butter or Margarine" means either one will do.
+            const choicesIn = name => String(name || '').trim().split(/\s+or\s+/i).filter(Boolean);
+
             // "Leftover roast beef" comes from an earlier meal, so it is never bought or taken from the pantry.
             const isLeftover = name => /^left[- ]?overs?\b/i.test(name);
-            const leftoversIn = text => String(text || '').split(',').map(s => parseAmount(s).name).filter(isLeftover);
 
-            // One entry per ingredient to buy; an ingredient listed twice is added together.
-            function parseIngredients(text) {
+            // The leftovers a meal can use. With onlyNeeded, just those it can't be made without.
+            function leftoversIn(text, onlyNeeded) {
+                return String(text || '').split(',').flatMap(s => {
+                    const either = choicesIn(parseAmount(s).name), left = either.filter(isLeftover);
+                    return onlyNeeded && left.length < either.length ? [] : left;
+                });
+            }
+
+            // One entry per ingredient to buy; an ingredient listed twice is added together. "Pulled pork or
+            // leftover pulled pork" is pulled pork to buy, unless the meal is planned as using leftovers.
+            function parseIngredients(text, usingLeftovers) {
                 const byKey = new Map();
-                String(text || '').split(',').map(s => parseAmount(s)).filter(ing => ing.name && !isLeftover(ing.name)).forEach(ing => {
+                String(text || '').split(',').map(s => parseAmount(s)).filter(ing => ing.name).forEach(ing => {
+                    const either = choicesIn(ing.name);
+                    if (either.some(isLeftover)) {
+                        const buy = either.filter(name => !isLeftover(name));
+                        if (usingLeftovers || !buy.length) return;
+                        ing.name = buy.join(' or ');
+                        ing.key = itemKey(ing.name);
+                    }
                     const seen = byKey.get(ing.key);
                     if (seen) seen.qty = roundQty(seen.qty + ing.qty);
                     else byKey.set(ing.key, ing);
                 });
-                return [...byKey.values()];
+                // Exact items first, so a choice only uses what the others leave over.
+                return [...byKey.values()].sort(exactFirst);
+            }
+
+            const isChoice = key => key.includes(' or ');
+            const exactFirst = (a, b) => isChoice(a.key) - isChoice(b.key);
+            const keysFor = key => isChoice(key) ? [key, ...key.split(' or ')] : [key];
+
+            // What the pantry has for an ingredient, counting either item of a choice.
+            function stockFor(map, key) {
+                const found = keysFor(key).map(k => map[k]).filter(Boolean);
+                return { quantity: roundQty(found.reduce((sum, x) => sum + x.quantity, 0)), locations: [...new Set(found.flatMap(x => x.locations))] };
+            }
+
+            // Sets some aside, so the same butter isn't counted for two ingredients.
+            function takeStock(map, key, qty) {
+                keysFor(key).filter(k => map[k]).forEach(k => {
+                    const used = Math.min(qty, map[k].quantity);
+                    map[k] = { quantity: roundQty(map[k].quantity - used), locations: map[k].locations };
+                    qty = roundQty(qty - used);
+                });
             }
 
             function roundQty(n) { return Math.round(n * 100) / 100; }
@@ -4863,17 +4930,18 @@
                 allPlanItems.forEach(item => {
                     if (!windowISOs.has(item.plan_date)) return;
                     if (isPlanItemOnHand(item)) return;
-                    parseIngredients(item.ingredients).forEach(({ key, name, qty }) => {
+                    parseIngredients(item.ingredients, item.from_leftovers).forEach(({ key, name, qty }) => {
                         if (!needed[key]) needed[key] = { key, label: name, neededCount: 0 };
                         needed[key].neededCount = roundQty(needed[key].neededCount + qty);
                     });
                 });
 
                 const covered = [];
-                Object.values(needed).forEach(it => {
-                    const stock = pantryMap[it.key];
-                    if (stock && stock.quantity > 0) {
+                Object.values(needed).sort(exactFirst).forEach(it => {
+                    const stock = stockFor(pantryMap, it.key);
+                    if (stock.quantity > 0) {
                         const used = Math.min(it.neededCount, stock.quantity);
+                        takeStock(pantryMap, it.key, used);
                         covered.push({
                             label: it.label,
                             used,
@@ -4915,7 +4983,7 @@
                 allPlanItems.forEach(item => {
                     if (!windowISOs.has(item.plan_date) || item.plan_date < todayISO) return;
                     if (isPlanItemOnHand(item)) return;
-                    parseIngredients(item.ingredients).forEach(({ key, name, qty }) => {
+                    parseIngredients(item.ingredients, item.from_leftovers).forEach(({ key, name, qty }) => {
                         if (!grouped[key]) {
                             grouped[key] = {
                                 key,
@@ -4937,9 +5005,10 @@
                 // Subtract Pantry / Freezer stock so we only buy what we are short on
                 const pantryMap = getPantryStockMap();
                 const adjusted = [];
-                Object.values(grouped).forEach(it => {
-                    const stock = pantryMap[it.key];
-                    const stocked = stock ? stock.quantity : 0;
+                Object.values(grouped).sort(exactFirst).forEach(it => {
+                    const stock = stockFor(pantryMap, it.key);
+                    const stocked = stock.quantity;
+                    takeStock(pantryMap, it.key, it.count);
                     const cleared = clearedGroceries.has(it.key)
                         ? [...it.plans].reduce((sum, [id, qty]) => sum + amountCovered(clearedGroceries, it.key, id, qty), 0) : 0;
                     // Items moved to the pantry are both cleared and in stock, so don't count them twice.
@@ -5283,19 +5352,44 @@
                 return 'Pantry';
             }
 
-            async function moveCheckedToPantry() {
+            // For "Butter or Margarine", asks which one was bought before putting it away.
+            function askWhichBought(rows) {
+                document.getElementById('whichRows').innerHTML = rows.map(it => `
+                    <label>${escapeHTML(withAmount(it.label, it.count))}
+                        <select data-key="${escapeHTML(it.key)}" style="width: 100%; margin: 0.3rem 0 0.8rem;">
+                            ${choicesIn(it.label).filter(name => !isLeftover(name)).map(name => `<option>${escapeHTML(name[0].toUpperCase() + name.slice(1))}</option>`).join('')}
+                        </select>
+                    </label>`).join('');
+                document.getElementById('whichModal').classList.add('open');
+            }
+
+            function closeWhichBought() {
+                document.getElementById('whichModal').classList.remove('open');
+            }
+
+            function confirmWhichBought() {
+                const bought = {};
+                document.querySelectorAll('#whichRows select').forEach(el => { bought[el.dataset.key] = el.value; });
+                closeWhichBought();
+                moveCheckedToPantry(bought);
+            }
+
+            async function moveCheckedToPantry(bought = {}) {
                 const checkedItems = getCombinedShoppingItems().filter(it => it.checked);
                 if (checkedItems.length === 0) {
                     showToast("Check off items first to move them to Pantry");
                     return;
                 }
+                const unsure = checkedItems.filter(it => isChoice(it.key) && !bought[it.key]);
+                if (unsure.length) { askWhichBought(unsure); return; }
 
                 // Group checked items by target storage location (Freezer, Fridge, Pantry)
                 const grouped = { Freezer: [], Fridge: [], Pantry: [] };
                 checkedItems.forEach(it => {
-                    const loc = guessPantryLocation(it.label);
+                    const name = bought[it.key] || it.label;
+                    const loc = guessPantryLocation(name);
                     const qty = Number(it.count) || 1;
-                    grouped[loc].push({ name: it.label, quantity: qty });
+                    grouped[loc].push({ name, quantity: qty });
                 });
 
                 for (const [loc, entries] of Object.entries(grouped)) {
@@ -5434,6 +5528,8 @@
                 if (cachedItemPrices[key]) return cachedItemPrices[key];
                 const same = Object.keys(cachedItemPrices).find(k => itemKey(k) === itemKey(key));
                 if (same) return cachedItemPrices[same];
+                const either = choicesIn(label);
+                if (either.length > 1) return getItemPriceEntry(either[0]); // until it gets a price of its own
                 return {
                     item_key: key,
                     display_name: label,
@@ -5650,10 +5746,17 @@
                     document.getElementById('plannedSlot').value = planned.slot;
                     whoPicked.planned = planned.who ? planned.who.split(',') : [];
                     renderWhoPicker('planned');
+                    const optional = planned.leftover_of || leftoversIn(recipe.ingredients, true).length ? [] : leftoversIn(recipe.ingredients);
+                    document.getElementById('plannedLeftoversRow').style.display = optional.length ? '' : 'none';
+                    document.getElementById('plannedLeftoversText').textContent = `🥡 Use ${optional.join(', ').toLowerCase()} this time`;
+                    document.getElementById('plannedLeftovers').checked = Boolean(planned.from_leftovers);
                 }
                 renderModalPantryStatus();
                 document.getElementById('editModal').classList.add('open');
             }
+
+            // The planned meal that is open is set to use leftovers.
+            const usingLeftovers = () => Boolean(openPlanItemId && document.getElementById('plannedLeftovers').checked);
 
             function renderModalPantryStatus() {
                 const box = document.getElementById('modalPantryStatusBox');
@@ -5661,7 +5764,7 @@
 
                 const isOnHand = Boolean(document.getElementById('editOnHand')?.checked);
                 const ingText = document.getElementById('editIng')?.value || '';
-                const status = getRecipePantryStatus({ on_hand: isOnHand, ingredients: ingText });
+                const status = getRecipePantryStatus({ on_hand: isOnHand, ingredients: ingText, from_leftovers: usingLeftovers() });
 
                 if (status.onHand) {
                     box.style.display = 'block';
@@ -5713,7 +5816,7 @@
 
             async function addMissingIngredientsToShoppingList() {
                 const ingText = document.getElementById('editIng')?.value || '';
-                const status = getRecipePantryStatus({ on_hand: false, ingredients: ingText });
+                const status = getRecipePantryStatus({ on_hand: false, ingredients: ingText, from_leftovers: usingLeftovers() });
                 if (!status.missingItems || status.missingItems.length === 0) return;
 
                 const listed = {};
@@ -5788,7 +5891,7 @@
                 await window.offlineApiFetch(`/api/plan/item/${openPlanItemId}`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ slot: document.getElementById('plannedSlot').value, who: whoPicked.planned.join(',') })
+                    body: JSON.stringify({ slot: document.getElementById('plannedSlot').value, who: whoPicked.planned.join(','), from_leftovers: document.getElementById('plannedLeftovers').checked })
                 });
                 showToast('Saved ✓');
                 await loadAll();
@@ -6211,7 +6314,7 @@
                   text: 'Plan your meals, and the app writes your shopping list. Here is a look around that takes about two minutes. You can skip it at any time.' },
                 { tab: 'meals', show: ['#addMealName', '#rIng'], title: 'Add the meals you make',
                   text: 'Give each meal a name and list its ingredients, with a comma between each one. Your shopping list is built from them.',
-                  tips: ['If you need more than one, add the amount: Hamburger x2.', 'To save typing, tap Pick from Starter Meals.'] },
+                  tips: ['Need two? Write Hamburger x2. Either one works? Write Butter or Margarine.', 'To save typing, tap Pick from Starter Meals.'] },
                 { tab: 'meals', show: ['#pasteBtn'], title: 'Bring in a recipe from a website',
                   text: 'Copy a recipe from any website, from its name to the last step. Tap Paste a Recipe and paste it in. The app fills in the name, ingredients and steps for you.',
                   tips: ['Untick anything you don\'t need to buy.', 'Nothing is saved until you check it and tap + Add to Library.'] },
