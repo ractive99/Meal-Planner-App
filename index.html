@@ -1206,6 +1206,7 @@
             /* ---------- Guided tour ---------- */
             #tour { position: fixed; inset: 0; z-index: 5000; display: none; touch-action: none; }
             #tour.open { display: block; }
+            body.touring { padding-bottom: 70vh; } /* room to scroll the last parts of a page up above the card */
             #tourShade { position: absolute; inset: 0; width: 100%; height: 100%; }
             #tourShade .dim { fill: rgba(4, 7, 14, 0.74); fill-rule: evenodd; }
             #tourShade .ring { fill: none; stroke: var(--accent); stroke-width: 2.5; }
@@ -1217,6 +1218,9 @@
             #tourCard:focus { outline: none; }
             #tourCard h2 { margin: 0 0 0.35rem; font-size: 1.15rem; }
             #tourCard p { margin: 0; font-size: 0.95rem; line-height: 1.5; }
+            #tourTips { margin: 0.6rem 0 0; padding-left: 1.1rem; font-size: 0.88rem; line-height: 1.45; color: var(--muted); }
+            #tourTips:empty { display: none; }
+            #tourTips li + li { margin-top: 0.3rem; }
             #tourCount { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 0.3rem; }
             .tour-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.95rem; }
             .tour-actions button { min-height: 44px; }
@@ -1523,7 +1527,7 @@
                             📂 Import Backup
                             <input type="file" accept=".json,application/json" style="display: none;" onchange="importOfflineBackup(event)">
                         </label>
-                        <button type="button" style="font-size: 0.84rem;" onclick="toggleBackups()">🕒 Go Back to an Earlier Day</button>
+                        <button type="button" id="earlierDayBtn" style="font-size: 0.84rem;" onclick="toggleBackups()">🕒 Go Back to an Earlier Day</button>
                     </div>
                     <div id="backupBox" style="display: none; margin-top: 0.75rem;"></div>
 
@@ -1572,7 +1576,7 @@
                     <div class="setting-row">
                         <div>
                             <div class="setting-title">App Tour</div>
-                            <div class="setting-desc">A one-minute look at what each screen does.</div>
+                            <div class="setting-desc">A short look at what each screen does.</div>
                         </div>
                         <button type="button" onclick="startTour()">👋 Take the Tour</button>
                     </div>
@@ -1776,10 +1780,11 @@
         <!-- Guided tour: shown once to new accounts, and any time from Settings -->
         <div id="tour">
             <svg id="tourShade" aria-hidden="true"><path class="dim"></path><path class="ring"></path></svg>
-            <div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourText" tabindex="-1">
+            <div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourText tourTips" tabindex="-1">
                 <div id="tourCount"></div>
                 <h2 id="tourTitle"></h2>
                 <p id="tourText"></p>
+                <ul id="tourTips"></ul>
                 <div class="tour-actions">
                     <button type="button" id="tourSkip" onclick="endTour()">Skip</button>
                     <button type="button" id="tourBack" onclick="showTourStep(tourStep - 1)">Back</button>
@@ -5717,29 +5722,50 @@
             // "show" lists the parts of the screen to light up. None means a card in the middle.
             const TOUR = [
                 { tab: 'menu', title: 'Welcome to Meal Planner 👋',
-                  text: 'Plan your meals, and the app writes your shopping list. Here is a one-minute look around.' },
+                  text: 'Plan your meals, and the app writes your shopping list. Here is a look around that takes about two minutes. You can skip it at any time.' },
                 { tab: 'meals', show: ['#addMealName', '#rIng'], title: 'Add the meals you make',
-                  text: 'Give each meal a name and list its ingredients. Your shopping list is built from them, so put a comma between each one.' },
+                  text: 'Give each meal a name and list its ingredients, with a comma between each one. Your shopping list is built from them.',
+                  tips: ['If you need more than one, add the amount: Hamburger x2.'] },
+                { tab: 'meals', show: ['#rNotes', '#rInstructions'], title: 'Add notes and the recipe',
+                  text: 'Both are optional. Notes show on your calendar, so they are good for reminders like "Thaw chicken in the morning".',
+                  tips: ['To cook from a recipe, tap the meal, then Open Recipe Card.'] },
                 { tab: 'meals', show: ['.library-tools'], title: 'Find a meal',
-                  text: 'Your meals are saved on this screen. Search or filter them, then tap one to change it or see its recipe.' },
+                  text: 'Your meals are saved on this screen. Search for one, or use the buttons just above to filter them.',
+                  tips: ['Can Make Now shows meals you already have everything for.', 'Tap a meal to change it or put it on a day.'] },
                 { tab: 'menu', show: ['.day-col.today .add-meal-btn'], title: 'Plan your days',
-                  text: 'Tap + Add meal on any day, choose breakfast, lunch, dinner or snack, then pick the meal. Hold and drag a planned meal to move it.' },
-                { tab: 'menu', show: ['#menuHeaderActions .surprise-btn'], title: 'Out of ideas?',
-                  text: 'Surprise Me fills days that have no dinner with dinners from your own meals.' },
-                { tab: 'pantry', show: ['#pantryBatchInput'], title: 'Add what you already have',
-                  text: 'Type items like Milk: 2. They are left off your shopping list, and used up as you cook your planned meals.' },
+                  text: 'Tap + Add meal on any day, choose breakfast, lunch, dinner or snack, then pick the meal.',
+                  tips: ['To move a meal, hold it and drag it to another day.', 'Ordering in instead? Tap 🍔 on the meal. It swaps to takeout and keeps the meal for another day.'] },
+                { tab: 'menu', show: ['#menuHeaderActions'], title: 'See more days, or get ideas',
+                  text: 'Show 1, 2 or 4 weeks at a time. Your shopping list covers the same weeks.',
+                  tips: ['Surprise Me fills days that have no dinner with dinners from your own meals.'] },
+                { tab: 'pantry', show: ['#pantryBatchInput', '#pantryLocationSelect', '#pantryDefaultQty'], title: 'Add what you already have',
+                  text: 'Type items like Milk: 2, Eggs: 12 and choose where you keep them. They are left off your shopping list.',
+                  tips: ['Part amounts work too, like Butter: 1/2.', 'Use the same name as in your meals, so the app can match them.'] },
+                { tab: 'pantry', show: ['#pantryFilterBar', '#pantrySearch'], title: 'Keep track of your stock',
+                  text: 'Your items are listed here from A to Z. Tap + or − to change an amount, or ✏️ to type one.',
+                  tips: ['When a planned day ends, that meal\'s ingredients are taken off for you.'] },
                 { tab: 'list', show: ['#shoppingListTitle', '#shoppingSubtitle', '.shopping-actions'], title: 'Your shopping list writes itself',
-                  text: 'It shows what your planned meals still need. Check things off as you shop, then tap Move Checked to Pantry when you get home.' },
+                  text: 'It shows what your planned meals still need. Check things off as you shop.',
+                  tips: ['At home, tap Move Checked to Pantry to put it all away.', 'Text List sends it to whoever is at the store.'] },
+                { tab: 'list', show: ['#customItemInput', '#shoppingBudgetBar'], title: 'Extra items and cost',
+                  text: 'Add anything else you need, like paper towels. The total is an estimate of what the list will cost.',
+                  tips: ['If a price is wrong, tap it to fix it. The app remembers.'] },
+                { tab: 'settings', show: ['#peopleBox', '#newPersonName'], title: 'Plan for each person',
+                  text: 'Add kids or anyone else who does not have an account. Then you can choose who each meal is for.' },
                 { tab: 'settings', show: ['#sharePlanBox'], title: 'Share with your household',
-                  text: 'Send your invite code to someone at home, and you will both see the same plan, pantry and list.' },
+                  text: 'Tap Show Invite Code and send it to someone at home. You will both see the same plan, pantry and list.',
+                  tips: ['Friends who want their own plan do not need a code.'] },
+                { tab: 'settings', show: ['#earlierDayBtn'], title: 'Undo a big mistake',
+                  text: 'A copy of your plan is saved each day you open the app. You can go back to any of the last 14 copies.' },
                 { tab: 'menu', title: 'You are ready to go 🎉',
-                  text: 'Start by adding a few meals you make often. To see this again, go to Settings and tap Take the Tour.' }
+                  text: 'Start by adding a few meals you make often, then put them on your calendar. To see this again, go to Settings and tap Take the Tour.' }
             ];
             let tourStep = 0;
             let tourTimer = null;
 
             function startTour() {
                 document.getElementById('tour').classList.add('open');
+                document.body.classList.add('touring');
                 clearInterval(tourTimer);
                 tourTimer = setInterval(placeTour, 200); // the screen behind can still change as the plan loads
                 showTourStep(0);
@@ -5748,6 +5774,7 @@
             function hideTour() {
                 clearInterval(tourTimer);
                 document.getElementById('tour').classList.remove('open');
+                document.body.classList.remove('touring');
             }
 
             // Finished or skipped. It won't open by itself again.
@@ -5779,6 +5806,11 @@
                 document.getElementById('tourCount').textContent = step.show ? `${tourStep} of ${TOUR.length - 2}` : '';
                 document.getElementById('tourTitle').textContent = step.title;
                 document.getElementById('tourText').textContent = step.text;
+                document.getElementById('tourTips').replaceChildren(...(step.tips || []).map(tip => {
+                    const li = document.createElement('li');
+                    li.textContent = tip;
+                    return li;
+                }));
                 document.getElementById('tourSkip').style.visibility = last ? 'hidden' : '';
                 document.getElementById('tourBack').style.display = tourStep ? '' : 'none';
                 document.getElementById('tourNext').textContent = !tourStep ? 'Show Me' : !last ? 'Next' : recipes.length ? 'Done' : 'Add My First Meal';
