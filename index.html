@@ -1180,10 +1180,8 @@
             .price-pill:hover {
                 border-color: #2563eb;
             }
-            .price-pill.walmart {
-                border-color: rgba(56, 189, 248, 0.45);
-                color: #38bdf8;
-            }
+            .price-box { display: flex; flex-direction: column; align-items: flex-end; gap: 0.15rem; }
+            .price-box small { font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
             .price-pill.manual {
                 border-color: rgba(34, 197, 94, 0.45);
                 color: #22c55e;
@@ -1516,7 +1514,7 @@
                             </div>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.5rem;">
-                            <span style="font-size: 0.74rem; color: var(--muted);">Tap any price to edit</span>
+                            <span style="font-size: 0.74rem; color: var(--muted);">~ is a guess. Tap a price to put in the real one.</span>
                         </div>
                     </div>
                     <div class="shopping-list" id="shoppingListContainer"></div>
@@ -3343,6 +3341,7 @@
                         item_key: label.toLowerCase(),
                         display_name: label,
                         unit_price: Number(body.unit_price),
+                        sold: String(body.sold || ''),
                         source: 'manual'
                     });
                     db.prices = db.prices.filter(function(r) { return r.id !== entry.id; }).concat(entry);
@@ -5343,6 +5342,7 @@
                     key: it.key,
                     label: it.label,
                     count: it.count,
+                    forMeals: it.count,
                     meta: it.sources.join(', '),
                     plans: it.plans,
                     // A meal added (or needing more) after ticking brings the item back unticked.
@@ -5612,21 +5612,276 @@
 
             let cachedItemPrices = {};
 
-            function estimateClientUnitPrice(label) {
-                const s = (label || '').toLowerCase();
-                const has = (arr) => arr.some(w => s.includes(w));
-                if (has(['steak', 'roast', 'brisket', 'stew meat', 'salmon', 'shrimp'])) return 8.98;
-                if (has(['chicken', 'beef', 'hamburger', 'pork', 'bacon', 'sausage', 'kielbasa', 'keilbasa', 'turkey'])) return 5.48;
-                if (has(['pizza', 'ice cream'])) return 5.98;
-                if (has(['cheese', 'cheddar', 'mozzarella', 'parmesan', 'butter', 'cream cheese', 'heavy cream'])) return 3.48;
-                if (has(['milk', 'egg', 'sour cream', 'yogurt', 'alfredo', 'marinara', 'olive oil', 'honey', 'syrup'])) return 3.18;
-                if (has(['reames', 'frozen', 'fries', 'tater tot', 'nugget', 'berries', 'strawberry', 'avocado'])) return 3.28;
-                if (has(['potato', 'apple', 'banana', 'broccoli', 'pepper', 'lettuce', 'spinach', 'mushroom', 'asparagus', 'cabbage'])) return 2.48;
-                if (has(['bread', 'bun', 'roll', 'tortilla', 'bagel', 'crescent', 'cressent', 'dorito', 'chip', 'cracker', 'cereal'])) return 2.98;
-                if (has(['hot dog', 'broth', 'stock', 'salsa', 'mayo', 'peanut butter', 'jelly', 'ketchup', 'mustard'])) return 2.28;
-                if (has(['noodle', 'pasta', 'spaghetti', 'macaroni', 'mac n cheese', 'penne', 'rice', 'soup', 'cream of', 'stuffing', 'bean', 'corn', 'onion', 'garlic', 'tomato', 'carrot', 'celery'])) return 1.48;
-                if (has(['gravy', 'seasoning', 'spice', 'salt'])) return 1.18;
-                return 2.98;
+            // Typical prices, for anything without a saved price. Basics are the Bureau of Labor Statistics'
+            // U.S. averages for November 2026; the rest are rough guesses.
+            // Each line: price | how it is sold | how far one goes | names.
+            // "12" means a package holds 12. "~8" means one package covers about 8 meals.
+            const PRICE_GUIDE = `
+                6.76|lb||ground beef, hamburger, hamburger meat, beef, ground chuck
+                8.32|lb||lean ground beef, extra lean ground beef
+                5.00|lb||ground turkey, ground chicken
+                5.00|lb||ground pork, ground sausage
+                28.50|3 lb roast|3|roast, chuck roast, beef roast, pot roast, roast beef, rump roast
+                25.50|3 lb roast|3|round roast, bottom round
+                11.00|4 lb roast|4|pork shoulder, pork butt, pork roast, boston butt
+                14.00|3 lb roast|3|pork loin, pork loin roast
+                5.50|1.5 lb pack|2|pork tenderloin
+                45.00|5 lb brisket|5|brisket
+                13.90|lb||steak, sirloin, sirloin steak, strip steak, flank steak, skirt steak
+                16.00|lb||ribeye, ribeye steak, filet, filet mignon
+                10.00|lb||round steak, cube steak, minute steak
+                8.80|lb||stew meat, beef stew meat, beef tip
+                9.50|lb||philly steak, shaved steak, shaved beef, short rib
+                4.63|lb||pork chop, pork, pork steak, pork cutlet
+                12.00|rack|3|rib, pork rib, baby back rib, sparerib
+                12.00|16 oz tub||pulled pork, shredded pork, pulled chicken
+                4.02|lb||chicken, chicken breast, chicken tenderloin, chicken tender, boneless chicken
+                3.20|lb||chicken thigh, boneless chicken thigh
+                1.70|lb||chicken leg, chicken drumstick, drumstick, chicken quarter
+                3.00|lb||chicken wing, wing
+                10.00|5 lb chicken|5|whole chicken
+                6.50|rotisserie chicken||rotisserie chicken, cooked chicken, shredded chicken
+                7.00|bag|25|chicken nugget, nugget, frozen chicken nugget
+                8.50|bag|8|chicken strip, frozen chicken, breaded chicken, popcorn chicken, chicken patty, chicken fry
+                20.00|12 lb turkey|12|turkey, whole turkey
+                12.00|3 lb breast|3|turkey breast
+                6.36|lb|16|bacon, sliced bacon
+                5.00|12 oz pack|12|turkey bacon
+                4.50|lb|5|sausage, italian sausage, brat, bratwurst, breakfast sausage, chorizo
+                4.50|pack|8|sausage patty, sausage link, breakfast link
+                4.00|pack||smoked sausage, kielbasa, keilbasa, polish sausage, andouille sausage, andouille
+                3.50|pack|8|hot dog, frank, wiener, weiner
+                4.00|pack|8|corn dog
+                5.50|pack||deli meat, lunch meat, lunchmeat, deli turkey, deli ham, sliced turkey, sliced ham, salami, pastrami, deli roast beef, sandwich meat
+                12.00|3 lb ham|3|ham, ham steak, spiral ham
+                3.50|pack|2|diced ham, cubed ham
+                4.00|pack|3|pepperoni
+                3.00|pack||bologna
+                10.00|lb||salmon, salmon fillet
+                5.50|lb||tilapia, cod, fish, white fish, catfish, walleye, pollock
+                6.50|box|8|fish stick, fish fillet
+                8.50|lb||shrimp
+                9.00|lb||scallop, crab, crab meat
+                4.00|pack||imitation crab
+                9.00|bag|12|meatball, frozen meatball
+                10.00|box|6|hamburger patty, beef patty, frozen hamburger, burger patty
+                6.50|box|4|veggie burger, black bean burger
+                2.50|block||tofu
+                2.30|dozen|12|egg, large egg
+                4.19|gallon|~4|milk, whole milk, skim milk
+                4.00|half gallon|~4|almond milk, oat milk, soy milk, chocolate milk
+                2.50|pint|~2|buttermilk, half and half, half & half, creamer
+                3.50|pint|~2|heavy cream, heavy whipping cream, whipping cream, cream
+                4.50|1 lb box|~4|butter, salted butter, unsalted butter
+                2.50|tub|~6|margarine
+                2.50|8 oz bag|~1|cheese, shredded cheese, cheddar, cheddar cheese, mozzarella, mozzarella cheese, mexican cheese, colby jack, monterey jack, pepper jack, swiss, swiss cheese, provolone, provolone cheese
+                3.00|pack|16|cheese slice, american cheese, sliced cheese, kraft single
+                3.50|container|~3|parmesan, parmesan cheese, grated parmesan
+                3.50|pack||feta, feta cheese, goat cheese, blue cheese, gouda, fresh mozzarella, brie, gruyere
+                2.25|8 oz block||cream cheese
+                3.25|tub||ricotta, ricotta cheese
+                2.75|tub||cottage cheese
+                7.50|block|~4|velveeta
+                4.50|pack|12|string cheese, cheese stick
+                2.25|tub|~2|sour cream
+                1.00|cup||yogurt
+                4.00|tub|~4|greek yogurt, plain yogurt, vanilla yogurt
+                2.50|tub|~2|whipped cream, cool whip, whipped topping
+                2.00|can|8|biscuit, crescent roll, crescent, cressent roll, cressent, cinnamon roll, refrigerated biscuit
+                3.50|each||pizza dough, pie crust, pie dough, puff pastry, cookie dough
+                3.50|tub||hummus, dip, french onion dip, guacamole
+                1.88|loaf|16|bread, white bread, sandwich bread, toast, slice of bread
+                2.64|loaf|16|wheat bread, whole wheat bread
+                4.00|loaf|~1|sourdough, texas toast, rye bread
+                2.00|loaf||french bread, italian bread, baguette
+                2.00|pack|8|bun, hamburger bun, hot dog bun, slider bun, burger bun
+                3.50|pack|6|brioche bun, hoagie, hoagie bun, sub roll, hoagie roll, ciabatta, kaiser roll, croissant
+                3.00|pack|12|roll, dinner roll, hawaiian roll
+                2.75|pack|10|tortilla, flour tortilla, soft taco shell, wrap
+                2.50|pack|30|corn tortilla
+                2.25|box|12|taco shell, tostada, hard taco shell
+                3.00|pack|6|bagel, english muffin, pita, pita bread, naan, flatbread
+                3.25|box||frozen garlic bread, garlic bread
+                1.40|1 lb box||pasta, noodle, spaghetti, macaroni, penne, rotini, fettuccine, linguine, angel hair, rigatoni, elbow macaroni, bowtie pasta, farfalle, ziti, shell, orzo, spaghetti noodle
+                2.25|box||lasagna noodle, lasagna, jumbo shell, manicotti
+                2.50|bag||egg noodle
+                3.75|bag||reame, reames noodle, frozen egg noodle, frozen noodle
+                3.50|bag||tortellini, ravioli, gnocchi
+                1.25|box||mac and cheese, mac n cheese, macaroni and cheese, mac & cheese, kraft dinner
+                3.50|box||velveeta shell
+                0.45|pack||ramen, ramen noodle
+                1.90|2 lb bag|~4|rice, white rice, long grain rice
+                2.75|bag|~4|brown rice, jasmine rice, basmati rice
+                2.50|box|~2|instant rice, minute rice
+                1.50|pouch||rice a roni, yellow rice, spanish rice, pasta side, rice side, knorr side
+                4.50|bag|~4|quinoa
+                1.50|box||stuffing, stuffing mix, stove top
+                2.25|jar||marinara, marinara sauce, pasta sauce, spaghetti sauce, tomato basil sauce, prego, ragu
+                2.50|jar||alfredo, alfredo sauce, vodka sauce
+                4.00|jar|~2|pesto
+                1.75|jar||pizza sauce
+                0.60|can||tomato sauce
+                0.90|can||tomato paste
+                1.10|can||diced tomato, canned tomato, crushed tomato, stewed tomato, rotel, whole peeled tomato, can of tomato, fire roasted tomato, petite diced tomato
+                2.75|jar||salsa, picante sauce, salsa verde, queso, taco dip
+                1.25|can||enchilada sauce
+                1.00|can||bean, black bean, kidney bean, pinto bean, refried bean, chili bean, baked bean, cannellini bean, great northern bean, chickpea, garbanzo bean, navy bean, white bean, pork and bean
+                1.62|lb bag||dried bean, dry bean, lentil, split pea
+                1.50|can||cream of chicken, cream of mushroom, cream of chicken soup, cream of mushroom soup, cream of celery, cream of celery soup, tomato soup, chicken noodle soup, soup, condensed soup, cheddar cheese soup
+                2.00|carton||broth, stock, chicken broth, beef broth, chicken stock, beef stock, vegetable broth, bone broth
+                3.00|jar|~12|bouillon, bouillon cube, better than bouillon, chicken bouillon, beef bouillon, chicken base, beef base
+                1.20|packet||gravy, gravy mix, brown gravy, brown gravy mix, au jus, au jus mix, onion soup mix, lipton onion soup
+                1.75|jar||jar of gravy, turkey gravy, beef gravy, chicken gravy
+                1.00|packet||taco seasoning, chili seasoning, ranch packet, ranch seasoning, ranch mix, fajita seasoning, seasoning packet, sloppy joe mix, meatloaf seasoning, meat loaf seasoning, stew seasoning, seasoning mix, pot roast seasoning
+                1.60|can||sloppy joe sauce, manwich
+                1.20|can||tuna, canned chicken, canned tuna
+                1.25|can||hominy, water chestnut, bamboo shoot, green chile, green chili, diced green chili, canned mushroom
+                2.25|can||coconut milk, chili
+                2.00|can||evaporated milk, condensed milk, sweetened condensed milk
+                2.00|jar|~4|olive, black olive, green olive, pickle relish, relish, jalapeno jar, pickled jalapeno, caper, banana pepper, pepperoncini
+                3.25|jar|~5|pickle, dill pickle
+                2.75|jar|~2|sauerkraut, artichoke heart, roasted red pepper, sun dried tomato
+                2.50|bottle|~8|ketchup, mustard, yellow mustard, dijon mustard, dijon
+                4.50|jar|~8|mayo, mayonnaise, miracle whip
+                2.50|bottle|~3|bbq sauce, barbecue sauce
+                2.75|bottle|~4|ranch, ranch dressing, salad dressing, dressing, italian dressing, caesar dressing, thousand island
+                2.50|bottle|~8|soy sauce, worcestershire sauce, worcestershire, hot sauce, teriyaki sauce, teriyaki, steak sauce, a1, buffalo sauce, stir fry sauce, sriracha, oyster sauce, hoisin, hoisin sauce, fish sauce, sweet and sour sauce, tartar sauce, cocktail sauce, liquid smoke, taco sauce
+                3.50|jar|~10|minced garlic, garlic paste, ginger paste
+                8.00|bottle|~12|olive oil, avocado oil, sesame oil, extra virgin olive oil
+                4.50|bottle|~10|oil, vegetable oil, canola oil, cooking oil
+                4.00|can|~20|cooking spray, pam, nonstick spray
+                2.50|bottle|~10|vinegar, white vinegar, apple cider vinegar, red wine vinegar, rice vinegar, balsamic vinegar
+                2.50|bottle|~8|lemon juice, lime juice
+                2.65|5 lb bag|~8|flour, all purpose flour, all-purpose flour
+                3.75|4 lb bag|~8|sugar, white sugar, granulated sugar
+                2.25|bag|~5|brown sugar, powdered sugar, cornmeal, confectioner sugar
+                1.75|box|~12|baking soda, cornstarch, corn starch, salt, kosher salt, sea salt
+                2.75|can|~12|baking powder
+                1.75|pack|3|yeast
+                4.50|bottle|~20|vanilla, vanilla extract
+                1.75|jar|~10|seasoning, spice, garlic powder, onion powder, chili powder, cumin, paprika, oregano, basil, italian seasoning, cinnamon, thyme, bay leaf, parsley flake, black pepper, ground pepper, cayenne, cayenne pepper, red pepper flake, seasoned salt, seasoning salt, garlic salt, lawry, rosemary, sage, nutmeg, turmeric, curry powder, smoked paprika, dried minced onion, lemon pepper, steak seasoning, cajun seasoning, celery salt, ground ginger, ground mustard, dill, dried dill, everything bagel seasoning, old bay
+                3.00|container|~5|bread crumb, breadcrumb, panko, panko bread crumb, corn flake crumb, shake n bake, shake and bake
+                2.50|bag|~2|chocolate chip, chocolate, cocoa powder, cocoa
+                1.75|box||cake mix, brownie mix, muffin mix, pudding, pudding mix, frosting, jello, gelatin
+                0.75|box||cornbread mix, jiffy mix, jiffy, cornbread, jiffy cornbread mix, corn muffin mix
+                3.00|box|~5|pancake mix, bisquick, baking mix, waffle mix
+                3.50|bottle|~6|syrup, pancake syrup, maple syrup
+                4.50|bottle|~8|honey, agave
+                2.50|jar|~8|peanut butter
+                2.75|jar|~8|jelly, jam, grape jelly, strawberry jam, preserve
+                4.50|bag|~4|nut, almond, walnut, pecan, cashew, peanut, pine nut, sliced almond
+                3.50|box|~5|cereal, granola
+                3.50|canister|~10|oat, oatmeal, rolled oat, quick oat
+                3.50|box|5|granola bar, fruit snack, pop tart, toaster pastry
+                3.00|box|~3|cracker, saltine, saltine cracker, ritz, ritz cracker, goldfish, graham cracker, cheez it, oyster cracker, pretzel
+                4.50|bag||chip, potato chip, dorito, tortilla chip, corn chip, frito, cheeto, tater chip, lay
+                3.00|bag|~3|popcorn, marshmallow, crouton
+                4.50|pack|~2|cookie, oreo, candy
+                3.00|bag|~2|raisin, dried cranberry, craisin, coconut, shredded coconut
+                5.00|pizza||pizza, frozen pizza
+                3.50|bag||french fry, fry, tater tot, frozen fry, hash brown, frozen potato, waffle fry, curly fry
+                3.00|box|10|waffle, frozen waffle
+                3.00|box|12|frozen pancake
+                5.74|tub|~3|ice cream
+                4.00|box|8|popsicle, ice cream bar, ice cream sandwich
+                4.00|box|10|pizza roll, hot pocket, burrito, frozen burrito, egg roll, potsticker, taquito, perogy, pierogi, pierogy
+                1.50|bag||frozen vegetable, mixed vegetable, frozen corn, frozen pea, frozen broccoli, frozen green bean, frozen peas and carrot, peas and carrot, stir fry vegetable, pea, california blend
+                3.50|bag||frozen fruit, frozen berry, frozen strawberry, frozen blueberry
+                4.75|5 lb bag|10|potato, russet potato, white potato, baking potato, baked potato, golden potato, gold potato, yukon gold potato, red potato|produce
+                3.50|bag|~1|baby potato, little potato, fingerling potato
+                1.50|box|~2|instant potato, instant mashed potato
+                3.50|tub||mashed potato, potato salad, coleslaw, macaroni salad, pasta salad
+                1.25|each||sweet potato, yam|produce
+                0.90|each||onion, yellow onion, white onion, red onion, sweet onion, shallot|produce
+                1.00|bunch|~2|green onion, scallion, cilantro, parsley, fresh parsley, chive|produce
+                2.50|pack||fresh basil, fresh thyme, fresh rosemary, fresh dill, fresh herb, mint|produce
+                0.75|bulb|~4|garlic, garlic clove, clove of garlic|produce
+                1.25|2 lb bag|10|carrot, baby carrot|produce
+                1.90|bunch|~2|celery|produce
+                1.10|each||bell pepper, green bell pepper, pepper, green pepper, zucchini, squash, yellow squash, avocado, mango|produce
+                1.60|each||red bell pepper, red pepper, yellow pepper, orange pepper, orange bell pepper, yellow bell pepper|produce
+                0.20|each||jalapeno, jalapeno pepper, serrano|produce
+                0.80|each||tomato, roma tomato|produce
+                2.75|pint||cherry tomato, grape tomato|produce
+                0.80|each||cucumber, lime|produce
+                0.65|each||lemon|produce
+                2.00|head||lettuce, iceberg lettuce, cabbage, head of lettuce|produce
+                3.75|pack||romaine, romaine lettuce, salad, salad mix, bagged salad, salad kit, spring mix, caesar salad, mixed green|produce
+                2.50|bag||spinach, baby spinach, kale, arugula, cole slaw mix, coleslaw mix, shredded lettuce, shredded cabbage|produce
+                2.00|crown||broccoli, broccoli floret|produce
+                3.25|head||cauliflower|produce
+                2.50|pack||mushroom, baby bella, portobello|produce
+                3.50|bunch||asparagus|produce
+                2.25|lb||green bean, brussel sprout, snap pea, snow pea, okra|produce
+                0.60|ear||corn, corn on the cob, sweet corn, ear of corn|produce
+                3.00|each||butternut squash, spaghetti squash, acorn squash, eggplant|produce
+                1.50|root|~5|ginger, fresh ginger, ginger root|produce
+                1.00|each||apple, orange, pear, peach, nectarine, grapefruit, kiwi, plum|produce
+                0.25|each||banana|produce
+                3.53|pack||strawberry, blueberry, raspberry, blackberry, berry|produce
+                5.00|bag||grape, cherry|produce
+                5.00|each||watermelon, cantaloupe, pineapple, melon|produce
+                4.00|bottle|~5|juice, orange juice, apple juice, cranberry juice
+                8.00|12-pack|~12|pop, soda, coke, pepsi, sprite, cola, diet coke, dr pepper, mountain dew
+                4.50|24-pack||water, bottled water, water bottle
+                9.33|lb||coffee, ground coffee
+                4.00|box||tea, tea bag, coffee filter, hot chocolate, hot cocoa
+                15.00|12-pack||beer
+                12.00|bottle||wine, white wine, red wine
+                9.00|pack||paper towel, toilet paper
+                3.50|pack||paper plate, napkin, plastic fork, plastic cup
+                4.00|box||foil, aluminum foil, tin foil, ziploc, ziploc bag, sandwich bag, freezer bag, plastic wrap, parchment paper, wax paper
+                9.00|box||trash bag, garbage bag
+                3.00|bottle||dish soap, hand soap, cleaner, bleach, toothpaste
+                13.00|bottle||laundry detergent, detergent, dishwasher pod
+                25.00|box||diaper
+                2.50|box||hamburger helper, tuna helper
+                1.50|each||pot pie, frozen dinner, tv dinner
+                3.00|bag||ice
+                4.50|can|~3|nacho cheese
+                6.50|bag||beef jerky, jerky`;
+            let guideEntries = null;
+            const ANY_ITEM = { price: 3, sold: '' };
+
+            function priceGuideFor(label) {
+                if (!guideEntries) {
+                    guideEntries = new Map();
+                    PRICE_GUIDE.trim().split('\n').forEach(line => {
+                        const [price, sold, lasts, names, kind] = line.trim().split('|');
+                        const entry = { price: Number(price), sold, produce: kind === 'produce' };
+                        if (lasts) entry[lasts[0] === '~' ? 'meals' : 'holds'] = Number(lasts.replace('~', ''));
+                        names.split(', ').forEach(name => guideEntries.set(itemKey(name), entry));
+                    });
+                }
+                const words = itemKey(String(label || '').replace(/[^\p{L}\d%&\s-]/gu, ' ')).split(' ');
+                // What a food is usually comes last ("chicken broth" is broth), then the longest name wins.
+                let found = null;
+                for (let end = words.length; end > 0 && !found; end--) {
+                    for (let start = 0; start < end && !found; start++) found = guideEntries.get(words.slice(start, end).join(' '));
+                }
+                if (!found) return ANY_ITEM;
+                if (found.produce && /\bcan(s|ned)?\b/i.test(label)) return { price: 1.1, sold: 'can' };
+                if (found.produce && /\bfrozen\b/i.test(label)) return { price: 1.75, sold: 'bag' };
+                if (found.produce && /\b(dried|powder)\b/i.test(label)) return { price: 1.75, sold: 'jar', meals: 10 };
+                return found;
+            }
+
+            // What a row on the list costs, buying whole packages: 14 eggs is 2 dozen.
+            function rowCost(it) {
+                const entry = getItemPriceEntry(it.label), guide = priceGuideFor(choicesIn(it.label)[0]);
+                const count = Number(it.count || 1), price = Number(entry.unit_price || 0);
+                // Prices saved before packages were counted could be for a single egg.
+                if (entry.source === 'manual' && entry.sold === undefined && guide.holds && price < guide.price / 3) {
+                    return { total: price * count, price, sold: 'each', bought: count, guess: false };
+                }
+                let bought = Math.ceil(count);
+                if (guide.sold === 'lb' && !guide.holds) bought = count;
+                else if (guide.holds) bought = Math.ceil(count / guide.holds);
+                else if (guide.meals) {
+                    const forMeals = Number(it.forMeals || 0);
+                    bought = Math.max(Math.ceil(count - forMeals), Math.ceil(forMeals / guide.meals));
+                }
+                return { total: price * bought, price, sold: guide.sold, bought, guess: entry.source !== 'manual' };
             }
 
             function getItemPriceEntry(label) {
@@ -5639,14 +5894,15 @@
                 return {
                     item_key: key,
                     display_name: label,
-                    unit_price: estimateClientUnitPrice(label),
+                    unit_price: priceGuideFor(label).price,
                     source: 'estimate'
                 };
             }
 
             async function promptEditItemPrice(encodedName, currentUnitPrice) {
                 const name = decodeURIComponent(encodedName);
-                const raw = prompt(`Set the price for "${name}" ($):`, Number(currentUnitPrice || 0).toFixed(2));
+                const sold = priceGuideFor(choicesIn(name)[0]).sold;
+                const raw = prompt(`What does ${name} cost${!sold ? '' : sold === 'each' ? ' for one' : ` per ${sold}`}? ($)`, Number(currentUnitPrice || 0).toFixed(2));
                 if (raw === null) return;
                 const parsed = parseFloat(raw.replace(/[^0-9.]/g, ''));
                 if (isNaN(parsed) || parsed < 0) {
@@ -5656,7 +5912,7 @@
                 const res = await window.offlineApiFetch('/api/prices/override', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name, unit_price: parsed })
+                    body: JSON.stringify({ name, unit_price: parsed, sold })
                 });
                 if (res.ok) {
                     const updated = await res.json();
@@ -5671,10 +5927,7 @@
                 let total = 0;
                 let remaining = 0;
                 items.forEach(it => {
-                    const qty = Number(it.count || 1);
-                    const entry = getItemPriceEntry(it.label);
-                    const unit = entry ? Number(entry.unit_price || 0) : 0;
-                    const lineTotal = unit * qty;
+                    const lineTotal = rowCost(it).total;
                     total += lineTotal;
                     if (!it.checked) {
                         remaining += lineTotal;
@@ -5688,14 +5941,14 @@
 
             function renderSingleShopRow(it) {
                 const qty = Number(it.count || 1);
-                const entry = getItemPriceEntry(it.label);
-                const unitPrice = entry ? Number(entry.unit_price || 0) : 0;
-                const linePrice = unitPrice * qty;
-                const srcClass = entry ? (entry.source === 'walmart' ? 'walmart' : (entry.source === 'manual' ? 'manual' : '')) : '';
-                const srcTitle = entry
-                    ? (entry.source === 'walmart' ? 'Walmart avg price (tap to edit)' : (entry.source === 'manual' ? 'Custom saved price (tap to edit)' : 'Estimated avg price (tap to edit)'))
-                    : 'Tap to set price';
-                const pricePillHTML = `<span class="price-pill ${srcClass}" title="${srcTitle}" onclick="event.stopPropagation(); promptEditItemPrice('${jsArg(it.label)}', ${unitPrice})">$${linePrice.toFixed(2)}</span>`;
+                const cost = rowCost(it);
+                const amount = roundQty(cost.bought);
+                const buying = !cost.sold ? '' : cost.sold === 'each' ? (amount === 1 ? '' : `${amount} × $${cost.price.toFixed(2)}`)
+                    : /^(lb|dozen)$/.test(cost.sold) ? `${amount} ${cost.sold}` : amount === 1 ? cost.sold : `${amount} × ${cost.sold}`;
+                const pricePillHTML = `<div class="price-box">
+                                <span class="price-pill ${cost.guess ? '' : 'manual'}" title="${cost.guess ? 'A guess. Tap to put in the real price' : 'Your saved price. Tap to change it'}" onclick="event.stopPropagation(); promptEditItemPrice('${jsArg(it.label)}', ${cost.price})">${cost.guess ? '~' : ''}$${cost.total.toFixed(2)}</span>
+                                ${buying ? `<small>${escapeHTML(buying)}</small>` : ''}
+                            </div>`;
 
                 const amountHTML = qty !== 1 ? ` <strong>(×${qty})</strong>` : '';
 
