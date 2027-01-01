@@ -1217,10 +1217,20 @@
         <style>
             /* ---------- Starter meals ---------- */
             .starter-modal { display: flex; flex-direction: column; overflow: hidden; }
-            #starterList { overflow-y: auto; min-height: 0; margin: 0.4rem 0 0.9rem; }
-            #starterList h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
-            #starterList .checkbox-row { margin-bottom: 0.45rem; }
-            #starterList small { display: block; margin-top: 0.1rem; font-size: 0.8rem; color: var(--muted); }
+            #starterList, #sharedList { overflow-y: auto; min-height: 0; margin: 0.4rem 0 0.9rem; }
+            #starterList h3, #sharedList h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
+            #starterList .checkbox-row, #sharedList .checkbox-row { margin-bottom: 0.45rem; }
+            #sharedTabs { display: flex; gap: 0.5rem; margin-bottom: 0.7rem; }
+            #sharedTabs button { flex: 1; min-height: 44px; padding: 0.4rem 0.3rem; font-size: 0.86rem; }
+            #friendAdd { display: flex; gap: 0.5rem; margin: 0.4rem 0 0.8rem; }
+            #friendAdd input { flex: 1; min-width: 0; }
+            #friendAdd button { min-height: 44px; }
+            #sharedList .checkbox-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+            #sharedList label:not(.checkbox-row) { display: block; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+            #sharedList details { margin-top: 0.3rem; font-size: 0.82rem; }
+            #sharedList summary { padding: 0.3rem 0; cursor: pointer; }
+            #sharedList p { white-space: pre-wrap; margin: 0.2rem 0 0.4rem; }
+            #starterList small, #sharedList small { display: block; margin-top: 0.1rem; font-size: 0.8rem; color: var(--muted); }
             #pasteResult { overflow-y: auto; min-height: 0; margin: 0.6rem 0 0.9rem; font-size: 0.9rem; }
             #pasteResult h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
             #pasteResult .checkbox-row { margin-bottom: 0.45rem; }
@@ -1386,6 +1396,7 @@
                     <div class="hint">Add a breakfast, lunch, dinner, side, snack, family meal or eating out option.</div>
                     <button type="button" id="starterBtn" class="surprise-btn" style="width: 100%; margin: 0.6rem 0 0.9rem; min-height: 44px;" onclick="openStarterMeals()">🍽️ Pick from Starter Meals</button>
                     <button type="button" id="pasteBtn" class="surprise-btn" style="width: 100%; margin: 0 0 0.9rem; min-height: 44px;" onclick="openPasteRecipe()">📋 Paste a Recipe</button>
+                    <button type="button" id="sharedBtn" class="surprise-btn" style="width: 100%; margin: 0 0 0.9rem; min-height: 44px;" onclick="openSharedMeals()">🤝 Share Meals with Friends</button>
                     <form class="form-group" onsubmit="addRecipe(event)">
                         <div>
                             <label>Category / Color *</label>
@@ -1764,6 +1775,7 @@
 
                 <div class="modal-actions">
                     <button type="button" onclick="editFromRecipeCard()">✏️ Edit Recipe</button>
+                    <button type="button" id="rcShareBtn" onclick="shareFromRecipeCard()">🤝 Share</button>
                     <button type="button" class="primary" onclick="closeRecipeCard()">Done</button>
                 </div>
             </div>
@@ -1851,6 +1863,24 @@
                 <div class="hint">Tick the meals you make. You can change their ingredients later.</div>
                 <div id="starterList" onchange="countStarterMeals()"></div>
                 <button type="button" class="primary" id="starterAddBtn" onclick="addStarterMeals()"></button>
+            </div>
+        </div>
+
+        <!-- Shared meals: seen by the sharer's friends, whichever household they are in -->
+        <div class="modal-backdrop" id="sharedModal" onclick="if (event.target === this) closeSharedMeals()">
+            <div class="modal starter-modal" role="dialog" aria-modal="true" aria-labelledby="sharedTitle">
+                <div class="modal-header">
+                    <h2 id="sharedTitle">🤝 Shared Meals</h2>
+                    <button type="button" onclick="closeSharedMeals()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
+                </div>
+                <div id="sharedTabs">
+                    <button type="button" onclick="showSharedTab('friends')">From Friends</button>
+                    <button type="button" onclick="showSharedTab('mine')">Share Mine</button>
+                    <button type="button" onclick="showSharedTab('people')">My Friends</button>
+                </div>
+                <div class="hint" id="sharedHint"></div>
+                <div id="sharedList" onchange="sharedTicked(event.target)"></div>
+                <button type="button" class="primary" id="sharedAddBtn" onclick="addSharedMeals()"></button>
             </div>
         </div>
 
@@ -2199,7 +2229,7 @@
                     if (first && !loadDB().recipes.length) offerLegacyData();
                     if (first) addSelfToHousehold();
                     if (first && localStorage.getItem(TOUR_KEY) === user.uid) ui('startTour');
-                    if (first) ui('offerInvite');
+                    if (first) { ui('offerInvite'); ui('offerFriend'); }
                 }, () => {
                     stopListening();
                     onDenied();
@@ -2398,6 +2428,91 @@
                     saveDB(Object.assign({}, data, { people: loadDB().people })); // who lives here now
                     ui('onSharedDataChanged');
                 }
+            };
+
+            // ---------- Friends and shared meals ----------
+            // Shared meals are copies, kept apart from every household's plan. The database only
+            // shows them to people on the sharer's friends list. Friends are added with a code.
+            async function shelfCall(path, method, body) {
+                if (!user || !household) throw new Error('Connect to the internet first.');
+                let res;
+                try { res = await api(path, method, body); }
+                catch (e) { throw new Error('Could not connect. Check your internet and try again.'); }
+                if (res.status === 401 || res.status === 403) throw Object.assign(new Error('Sharing is not available right now.'), { refused: true });
+                if (!res.ok) throw new Error('That did not work. Please try again.');
+                return res.json();
+            }
+            // Named after the meal, so sharing it again replaces the old copy.
+            const shelfKey = name => [...String(name).toLowerCase().trim().replace(/[.#$\[\]\/\x00-\x1f\x7f]/g, ' ')].slice(0, 100).join('').trim() || 'meal';
+
+            // Takes someone off every friends list, and their shared meals and code with them.
+            async function clearSharing(uid) {
+                let friends, code;
+                try {
+                    friends = await shelfCall('friends/' + uid, 'GET') || {};
+                    code = await shelfCall('friendCodeOf/' + uid, 'GET');
+                } catch (e) {
+                    if (e.refused) return; // sharing was never switched on, so there is nothing to clear
+                    throw e;
+                }
+                const gone = { ['sharedMeals/' + uid]: null, ['friendCodeOf/' + uid]: null };
+                if (code) gone['friendCodes/' + code] = null;
+                Object.keys(friends).forEach(id => { gone[`friends/${uid}/${id}`] = gone[`friends/${id}/${uid}`] = null; });
+                await shelfCall('', 'PATCH', gone);
+            }
+
+            window.mealFriends = {
+                list: async () => Object.entries(await shelfCall('friends/' + (user && user.uid), 'GET') || {})
+                    .map(([uid, f]) => ({ uid: uid, name: String(f.name || 'Friend') })).sort((a, b) => a.name.localeCompare(b.name)),
+                myCode: async function() {
+                    const old = await shelfCall('friendCodeOf/' + (user && user.uid), 'GET');
+                    if (old) return old;
+                    const code = randomCode();
+                    // The database only accepts a person's code that is already in the lookup list.
+                    await shelfCall('friendCodes/' + code, 'PUT', { uid: user.uid, name: window.mealAccount.session().name });
+                    await shelfCall('friendCodeOf/' + user.uid, 'PUT', code);
+                    return code;
+                },
+                // Who a code belongs to, or null.
+                find: async function(typed) {
+                    const code = cleanCode(typed);
+                    const owner = code && await shelfCall('friendCodes/' + code, 'GET');
+                    return owner ? { uid: owner.uid, name: owner.name, code: code, me: owner.uid === user.uid } : null;
+                },
+                // Puts each on the other's list, both or neither.
+                add: owner => shelfCall('', 'PATCH', {
+                    [`friends/${user.uid}/${owner.uid}`]: { name: owner.name, code: owner.code },
+                    [`friends/${owner.uid}/${user.uid}`]: { name: window.mealAccount.session().name, code: owner.code }
+                }),
+                // They may still have this person's code, so it stops working too.
+                remove: async function(uid) {
+                    const code = await shelfCall('friendCodeOf/' + user.uid, 'GET');
+                    const gone = { [`friends/${user.uid}/${uid}`]: null, [`friends/${uid}/${user.uid}`]: null };
+                    if (code) gone['friendCodes/' + code] = gone['friendCodeOf/' + user.uid] = null;
+                    await shelfCall('', 'PATCH', gone);
+                }
+            };
+
+            window.mealShelf = {
+                keyFor: shelfKey,
+                list: async function(friends) {
+                    const text = v => (typeof v === 'string' ? v : '');
+                    const shelf = async (uid, by) => Object.entries(await shelfCall('sharedMeals/' + uid, 'GET') || {}).map(([key, m]) => ({
+                        uid: uid, key: key, mine: uid === user.uid, by: by, name: text(m.name), category: text(m.category),
+                        ingredients: text(m.ingredients), notes: text(m.notes), instructions: text(m.instructions)
+                    })).filter(m => m.name);
+                    const all = await Promise.all([shelf(user.uid, '')].concat(friends.map(f =>
+                        shelf(f.uid, f.name).catch(e => { if (e.refused) return []; throw e; })))); // no longer a friend
+                    return all.flat();
+                },
+                share: function(meal) {
+                    const text = (v, most) => String(v || '').slice(0, most);
+                    return shelfCall(`sharedMeals/${user && user.uid}/${encodeURIComponent(shelfKey(meal.name))}`, 'PUT', {
+                        name: text(meal.name, 150), category: text(meal.category || 'dinner', 20), ingredients: text(meal.ingredients, 4000),
+                        notes: text(meal.notes, 2000), instructions: text(meal.instructions, 20000), at: { '.sv': 'timestamp' }
+                    });
+                },
+                stop: key => shelfCall(`sharedMeals/${user.uid}/${encodeURIComponent(key)}`, 'DELETE')
             };
 
             // ---------- Cooked meals ----------
@@ -2633,6 +2748,7 @@
                     stopListening();
                     try {
                         for (const id of new Set([plan, me.uid])) if (id !== 'home') await adminCall('leftover/' + id, 'PUT', true);
+                        await clearSharing(me.uid);
                         await adminCall(`households/${plan}/people/${me.uid}`, 'DELETE');
                         await adminCall('members/' + me.uid, 'DELETE');
                     } catch (e) {
@@ -2688,8 +2804,7 @@
                     return (await res.json()) || window.mealAccount.newInvite(null);
                 },
                 newInvite: async function(old) {
-                    const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-                    const code = [...crypto.getRandomValues(new Uint32Array(10))].map(n => letters[n % letters.length]).join('');
+                    const code = randomCode();
                     // The database only accepts a household code that is already in the lookup list.
                     for (const [path, value] of [['invites/' + code, household], ['householdCodes/' + household, code]]) {
                         const res = await api(path, 'PUT', value);
@@ -2706,6 +2821,11 @@
                     [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY, JOIN_KEY, TOUR_KEY].forEach(k => localStorage.removeItem(k));
                 }
             };
+
+            function randomCode() {
+                const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+                return [...crypto.getRandomValues(new Uint32Array(10))].map(n => letters[n % letters.length]).join('');
+            }
 
             function cleanCode(code) { return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
@@ -2735,6 +2855,7 @@
                 },
                 block: async function(person) {
                     await adminCall('blocked/' + person.uid, 'PUT', { name: person.name, email: person.email, at: Date.now() });
+                    await clearSharing(person.uid);
                     // They may know their household's code, so it stops working and a new one is made when needed.
                     if (person.household) await dropCode(person.household);
                 },
@@ -3487,9 +3608,17 @@
 
             // ---------- Invite links ----------
             // An invite link ends in #join=CODE. The code is kept until this device is in that plan.
+            // A friend's link ends in #friend=CODE. It is kept until they have logged in, which may take a confirmation email.
+            const FRIEND_KEY = 'mealPlannerFriendCode';
+            const friendLink = (location.hash.match(/^#friend=([A-Za-z0-9-]{6,20})$/) || [])[1];
+            if (friendLink) {
+                localStorage.setItem(FRIEND_KEY, friendLink);
+                history.replaceState(null, '', location.pathname + location.search);
+            }
+
             let linkCode = (location.hash.match(/^#join=([A-Za-z0-9-]{6,20})$/) || [])[1] || '';
             if (linkCode) history.replaceState(null, '', location.pathname + location.search);
-            window.addEventListener('hashchange', () => { if (location.hash.startsWith('#join=')) location.reload(); });
+            window.addEventListener('hashchange', () => { if (/^#(join|friend)=/.test(location.hash)) location.reload(); });
 
             function rememberInvite(code) { linkCode = code; }
 
@@ -3511,13 +3640,15 @@
 
             function openAuthGate(tab = 'login', message = '') {
                 hideTour();
-                if (linkCode && tab === 'login' && !message) tab = 'create';
+                const friendInvite = !linkCode && Boolean(localStorage.getItem(FRIEND_KEY)) && tab !== 'verify';
+                if ((linkCode || friendInvite) && tab === 'login' && !message) tab = 'create';
                 switchAuthTab(tab);
                 if (linkCode) {
                     document.getElementById('authCreateCode').value = linkCode;
                     document.getElementById('authJoinCode').value = linkCode;
                 }
                 document.getElementById('authInvited').style.display = linkCode && tab !== 'verify' ? '' : 'none';
+                document.getElementById('authFriend').style.display = friendInvite ? '' : 'none';
                 const onIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone;
                 document.getElementById('authIPhoneTip').style.display = onIPhone && (tab === 'login' || tab === 'create') ? '' : 'none';
                 showAuthError(message);
@@ -6459,6 +6590,216 @@
                 showToast(`Added ${picked.length} meal${picked.length === 1 ? '' : 's'} ✓`);
             }
 
+            // ---------- Friends and shared meals ----------
+            let sharedMeals = [];
+            let friends = [];
+            let sharedTab = 'friends';
+
+            async function openSharedMeals(tab) {
+                document.getElementById('sharedModal').classList.add('open');
+                await loadSharedMeals(tab || 'friends');
+            }
+
+            async function loadSharedMeals(tab) {
+                sharedMeals = [];
+                friends = [];
+                showSharedTab(tab, 'Loading…');
+                try {
+                    friends = await window.mealFriends.list();
+                    sharedMeals = await window.mealShelf.list(friends);
+                    showSharedTab(sharedTab);
+                } catch (e) { showSharedTab(sharedTab, e.message); }
+            }
+
+            function closeSharedMeals() {
+                document.getElementById('sharedModal').classList.remove('open');
+            }
+
+            // With a message, shows that in place of the list.
+            function showSharedTab(tab, message) {
+                sharedTab = tab;
+                const list = document.getElementById('sharedList');
+                document.querySelectorAll('#sharedTabs button').forEach((b, i) => {
+                    const on = ['friends', 'mine', 'people'][i] === tab;
+                    b.classList.toggle('primary', on);
+                    b.setAttribute('aria-pressed', String(on));
+                });
+                document.getElementById('sharedHint').textContent = {
+                    friends: 'Meals your friends shared. Tick the ones you want in your library.',
+                    mine: 'Tick a meal to share it. Only people in My Friends can see its ingredients, notes and recipe. Untick it to stop.',
+                    people: 'You and your friends see the meals you each choose to share. Your calendar, pantry and shopping list stay private.'
+                }[tab];
+                document.getElementById('sharedAddBtn').style.display = tab === 'friends' && !message && friends.length ? '' : 'none';
+                list.innerHTML = message ? `<div class="hint">${escapeHTML(message)}</div>`
+                    : tab === 'mine' ? mySharedRows() : tab === 'people' ? peopleRows() : friendRows();
+                list.scrollTop = 0;
+                countSharedMeals();
+            }
+
+            function peopleRows() {
+                return `
+                    <button type="button" class="surprise-btn" style="width: 100%; min-height: 44px;" onclick="copyFriendLink(this)">➕ Add a Friend</button>
+                    <div class="hint" id="friendCodeHint" style="margin-top: 0.5rem;">Copies a link for you to text them. You become friends when they open it.</div>
+                    <label for="friendCodeInput">Did someone give you a code?</label>
+                    <form id="friendAdd" onsubmit="addFriendByCode(event)">
+                        <input type="text" id="friendCodeInput" placeholder="Their code" autocomplete="off" autocapitalize="characters" maxlength="20">
+                        <button type="submit">Add</button>
+                    </form>` + (friends.map((f, i) => `
+                    <div class="checkbox-row">
+                        <span>👤 ${escapeHTML(f.name)}</span>
+                        <button type="button" aria-label="Remove ${escapeHTML(f.name)}" style="padding: 0.3rem 0.7rem;" onclick="removeFriend(${i})">Remove</button>
+                    </div>`).join('') || '<div class="hint">You have not added any friends yet.</div>');
+            }
+
+            async function copyFriendLink(btn) {
+                btn.disabled = true;
+                try {
+                    const code = await window.mealFriends.myCode(), shown = `${code.slice(0, 5)}-${code.slice(5)}`;
+                    const text = `Let's share meals in Meal Planner: ${appLink()}#friend=${code}\nIf you already have the app on your phone, go to Meals, Share Meals with Friends, My Friends, and type ${shown}`;
+                    const hint = document.getElementById('friendCodeHint');
+                    if (hint) hint.innerHTML = `Your code is <strong>${shown}</strong>. Anyone who has it can add you, so only send it to friends.`;
+                    try { await navigator.clipboard.writeText(text); showToast('Link copied. Paste it into a text ✓'); }
+                    catch (e) { prompt('Copy this:', text); }
+                } catch (e) { alert(e.message); }
+                btn.disabled = false;
+            }
+
+            // Returns whether they are friends now.
+            async function befriend(code, ask) {
+                const owner = await window.mealFriends.find(code);
+                if (!owner) throw new Error('That friend code is not right, or it no longer works. Ask them to send a new one.');
+                if (owner.me) throw new Error('That is your own code. Send it to a friend.');
+                if (householdPeople.some(p => String(p.id) === owner.uid)) throw new Error(`${owner.name} already shares your whole plan.`);
+                if ((await window.mealFriends.list()).some(f => f.uid === owner.uid)) { showToast(`You and ${owner.name} are already friends ✓`); return true; }
+                if (ask && !confirm(`Add ${owner.name} as a friend? You will see the meals you each choose to share.`)) return false;
+                await window.mealFriends.add(owner);
+                showToast(`You and ${owner.name} are friends ✓`);
+                return true;
+            }
+
+            async function addFriendByCode(e) {
+                e.preventDefault();
+                const code = document.getElementById('friendCodeInput').value.trim(), btn = e.target.querySelector('button');
+                if (!code) return;
+                btn.disabled = true;
+                try {
+                    await befriend(code);
+                    await loadSharedMeals('people');
+                } catch (err) { alert(err.message); }
+                btn.disabled = false;
+            }
+
+            // Opened from a friend's link.
+            async function offerFriend() {
+                const code = localStorage.getItem(FRIEND_KEY);
+                if (!code) return;
+                localStorage.removeItem(FRIEND_KEY);
+                try {
+                    if (await befriend(code, true) && !document.getElementById('tour').classList.contains('open')) await openSharedMeals('friends');
+                } catch (e) { alert(e.message); }
+            }
+
+            async function removeFriend(i) {
+                const friend = friends[i];
+                if (!confirm(`Remove ${friend.name}? You will stop seeing each other's shared meals. Meals already added stay. Any link you sent that hasn't been used stops working.`)) return;
+                try {
+                    await window.mealFriends.remove(friend.uid);
+                    await loadSharedMeals('people');
+                } catch (e) { alert(e.message); }
+            }
+
+            function friendRows() {
+                const have = new Set(recipes.map(r => itemKey(r.name)));
+                if (!friends.length) return '<div class="hint">Add a friend to see the meals they share.</div><button type="button" class="surprise-btn" style="width: 100%; min-height: 44px;" onclick="showSharedTab(\'people\')">➕ Add a Friend</button>';
+                const home = new Set(householdPeople.map(p => String(p.id))); // joined this plan since: their meals are already here
+                const groups = {};
+                sharedMeals.forEach((m, i) => {
+                    if (!m.mine && !home.has(m.uid)) (groups[m.uid] = groups[m.uid] || []).push([m, i]);
+                });
+                return Object.values(groups).sort((a, b) => a[0][0].by.localeCompare(b[0][0].by)).map(rows =>
+                    `<h3>👤 ${escapeHTML(rows[0][0].by)}</h3>` + rows.sort((a, b) => a[0].name.localeCompare(b[0].name)).map(([m, i]) => {
+                        const got = have.has(itemKey(m.name));
+                        const more = [m.notes, m.instructions].filter(t => t.trim()).join('\n\n');
+                        return `
+                        <div class="checkbox-row">
+                            <input type="checkbox" id="shared${i}" value="${i}" ${got ? 'disabled' : ''}>
+                            <span><label for="shared${i}">${escapeHTML(m.name)}<small>${got ? 'Already in your library' : escapeHTML([CATEGORY_LABELS[m.category], m.ingredients].filter(Boolean).join(' · '))}</small></label>
+                            ${more ? `<details><summary>Recipe and notes</summary><p>${escapeHTML(more)}</p></details>` : ''}</span>
+                        </div>`;
+                    }).join('')).join('') || '<div class="hint">Your friends have not shared any meals yet. Tap Share Mine to go first.</div>';
+            }
+
+            function mySharedRows() {
+                const shared = new Set(sharedMeals.filter(m => m.mine).map(m => m.key));
+                const seen = new Set();
+                const rows = recipes.map(r => ({ key: window.mealShelf.keyFor(r.name), name: r.name, ingredients: r.ingredients }))
+                    // Shared under a name that has since been changed or deleted here: it can still be unticked.
+                    .concat(sharedMeals.filter(m => m.mine))
+                    .filter(m => !seen.has(m.key) && seen.add(m.key)).sort((a, b) => a.name.localeCompare(b.name));
+                return rows.map(m => `
+                        <label class="checkbox-row">
+                            <input type="checkbox" value="${escapeHTML(m.key)}" ${shared.has(m.key) ? 'checked' : ''}>
+                            <span>${escapeHTML(m.name)}<small>${escapeHTML(m.ingredients || '')}</small></span>
+                        </label>`).join('') || '<div class="hint">Add some meals to your library first.</div>';
+            }
+
+            function countSharedMeals() {
+                const n = sharedTab === 'friends' ? document.querySelectorAll('#sharedList input:checked').length : 0;
+                const btn = document.getElementById('sharedAddBtn');
+                btn.disabled = !n;
+                btn.textContent = n ? `+ Add ${n} Meal${n === 1 ? '' : 's'}` : 'Tick the meals you want';
+            }
+
+            async function sharedTicked(box) {
+                if (sharedTab === 'friends') { countSharedMeals(); return; }
+                const key = box.value, on = box.checked;
+                const recipe = recipes.find(r => window.mealShelf.keyFor(r.name) === key);
+                const old = sharedMeals.find(m => m.mine && m.key === key);
+                box.disabled = true; // one change at a time for each meal
+                try {
+                    if (on && recipe) await shareMeal(recipe);
+                    else if (on) throw new Error('That meal is no longer in your library.');
+                    else if (old) {
+                        await window.mealShelf.stop(key);
+                        sharedMeals = sharedMeals.filter(m => m !== old);
+                        showToast('No longer shared');
+                    }
+                } catch (e) {
+                    box.checked = !on;
+                    alert(e.message);
+                }
+                box.disabled = false;
+            }
+
+            async function shareMeal(recipe) {
+                await window.mealShelf.share(recipe);
+                const key = window.mealShelf.keyFor(recipe.name), me = window.mealAccount.session();
+                sharedMeals = sharedMeals.filter(m => !(m.mine && m.key === key))
+                    .concat({ uid: me.uid, key: key, mine: true, by: me.name, name: recipe.name, ingredients: recipe.ingredients || '' });
+                showToast(`Shared ${recipe.name} ✓`);
+            }
+
+            async function shareFromRecipeCard() {
+                const recipe = recipes.find(r => r.id === activeRecipeCardId);
+                if (!recipe || !confirm(`Share ${recipe.name} with your friends? They can see its ingredients, notes and recipe.`)) return;
+                const btn = document.getElementById('rcShareBtn');
+                btn.disabled = true;
+                try { await shareMeal(recipe); } catch (e) { alert(e.message); }
+                btn.disabled = false;
+            }
+
+            async function addSharedMeals() {
+                const picked = [...document.querySelectorAll('#sharedList input:checked')].map(box => sharedMeals[box.value]);
+                document.getElementById('sharedAddBtn').disabled = true; // a double tap must not add them twice
+                for (const { name, category, ingredients, notes, instructions } of picked) {
+                    await window.offlineApiFetch('/api/recipes', { method: 'POST', body: JSON.stringify({ name, category, ingredients, notes, instructions }) });
+                }
+                closeSharedMeals();
+                await loadAll();
+                if (currentTab !== 'meals') switchTab('meals');
+                showToast(`Added ${picked.length} meal${picked.length === 1 ? '' : 's'} ✓`);
+            }
+
             // ---------- Paste a recipe ----------
             // Shopping counts things you buy, so "2 large eggs" and "2 cans of beans" count as 2, while
             // "2 cups flour" only means flour is needed. The full amounts are kept with the steps.
@@ -6864,6 +7205,7 @@
                     <div class="hint" style="margin-top: 0.25rem;">One plan for the whole household</div>
                 </div>
 
+                <div id="authFriend" class="hint" style="display: none; text-align: center;">🤝 A friend wants to share meals with you. Create an account to start your own plan, and leave the invite code blank. Already have an account? Tap Log In.</div>
                 <div id="authInvited" class="hint" style="display: none; text-align: center;">🔗 You've been invited to share a meal plan. Your invite code is filled in. Already have an account? Tap Log In.</div>
 
                 <div id="authTabs" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; margin-bottom: 1.1rem; background: var(--bg); padding: 0.3rem; border-radius: 12px; border: 1px solid var(--border);">
