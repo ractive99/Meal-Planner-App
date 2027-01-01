@@ -3827,7 +3827,7 @@
             }
 
             // Tab Navigation
-            function switchTab(tabName) {
+            function switchTab(tabName, scrollTo) {
                 currentTab = tabName;
                 document.querySelectorAll('.tab-view').forEach(el => el.classList.remove('active'));
                 document.getElementById(`tab-${tabName}`).classList.add('active');
@@ -3845,7 +3845,7 @@
                     if (typeof renderPantryList === 'function') renderPantryList();
                 renderShoppingList();
                 }
-                window.scrollTo({ top: 0, behavior: 'smooth' });
+                window.scrollTo(scrollTo === undefined ? { top: 0, behavior: 'smooth' } : { top: scrollTo, behavior: 'instant' });
             }
 
             function handleSearchInput() {
@@ -4170,7 +4170,19 @@
                 document.getElementById('slotModal').classList.remove('open');
             }
 
+            let menuScroll = null; // where the calendar was when + Add meal was tapped
+
+            // Back to the calendar where it was left. If it wasn't open, goes to the day the meal is on.
+            async function backToMenu(iso) {
+                await loadAll();
+                if (currentTab === 'menu') return;
+                switchTab('menu', menuScroll ?? 0);
+                if (menuScroll === null) document.querySelector(`.day-col[data-date="${iso}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+                menuScroll = null;
+            }
+
             function startAddForDay(iso, slot) {
+                menuScroll = currentTab === 'menu' ? window.scrollY : null;
                 selectedTargetDate = iso;
                 selectedTargetSlot = slot;
                 whoPicked.target = personFilter ? [personFilter] : [];
@@ -4182,7 +4194,8 @@
             function cancelDaySelection() {
                 selectedTargetDate = null;
                 updateTargetBanner();
-                switchTab('menu');
+                switchTab('menu', menuScroll ?? undefined);
+                menuScroll = null;
             }
 
             async function handlePillClick(recipeId) {
@@ -4203,9 +4216,8 @@
                             who: whoPicked.target.join(',')
                         })
                     });
-                    switchTab('menu');
+                    await backToMenu(targetISO);
                     showToast(`Added ${recipe ? recipe.name : 'meal'} to ${formatFriendlyDate(targetISO)} ✓`);
-                    loadAll();
                 } else {
                     openEditModal(recipeId);
                 }
@@ -5913,9 +5925,8 @@
                     })
                 });
                 closeModal();
-                switchTab('menu');
-                showToast("Added to calendar & synced ✓");
-                loadAll();
+                await loadAll();
+                showToast(`Added to ${formatFriendlyDate(targetDate)} ✓`);
             }
 
             async function saveEditedRecipe(e) {
@@ -6101,7 +6112,7 @@
                 }
                 closeStarterMeals();
                 await loadAll();
-                switchTab('meals');
+                if (currentTab !== 'meals') switchTab('meals');
                 showToast(`Added ${picked.length} meal${picked.length === 1 ? '' : 's'} ✓`);
             }
 
