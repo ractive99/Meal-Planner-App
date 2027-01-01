@@ -6413,9 +6413,12 @@
             }
 
             // ---------- Saving the app to a home screen ----------
-            // The instructions for this device and browser. None if the app is already open from its own icon.
+            // The instructions for this device and browser.
             function homeScreenStep() {
-                if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) return null;
+                if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+                    return { tab: 'settings', title: 'The app is saved on this device ✓',
+                        text: 'You opened it from its own icon, so there is nothing to do here. To save it on another phone or computer, open the app in a browser there and take this tour. It shows the steps for that device.' };
+                }
                 const ua = navigator.userAgent, has = pattern => pattern.test(ua);
                 const iPhone = has(/iPhone|iPod/), iPad = has(/iPad/) || (has(/Macintosh/) && navigator.maxTouchPoints > 1);
                 const title = 'Save it to your home screen 📱', text = 'Then it opens from its own icon, like any other app.';
@@ -6494,7 +6497,7 @@
                 homeScreenStep(),
                 { tab: 'menu', title: 'You are ready to go 🎉',
                   text: 'Pick a few common meals to start with, or add your own, then put them on your calendar. To see this again, go to Settings and tap Take the Tour.' }
-            ].filter(Boolean);
+            ];
             let tourStep = 0;
             let tourTimer = null;
 
