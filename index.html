@@ -1203,6 +1203,25 @@
         <link rel="icon" type="image/svg+xml" href="./icon.svg">
         <link rel="apple-touch-icon" href="./icon.svg">
         <style>
+            /* ---------- Guided tour ---------- */
+            #tour { position: fixed; inset: 0; z-index: 5000; display: none; touch-action: none; }
+            #tour.open { display: block; }
+            #tourShade { position: absolute; inset: 0; width: 100%; height: 100%; }
+            #tourShade .dim { fill: rgba(4, 7, 14, 0.74); fill-rule: evenodd; }
+            #tourShade .ring { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+            #tourCard {
+                position: absolute; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto;
+                padding: 1.05rem 1.1rem 0.95rem; border-radius: 16px; background: var(--panel); color: var(--text);
+                border: 1px solid var(--border); box-shadow: 0 18px 45px rgba(0, 0, 0, 0.45);
+            }
+            #tourCard:focus { outline: none; }
+            #tourCard h2 { margin: 0 0 0.35rem; font-size: 1.15rem; }
+            #tourCard p { margin: 0; font-size: 0.95rem; line-height: 1.5; }
+            #tourCount { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 0.3rem; }
+            .tour-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.95rem; }
+            .tour-actions button { min-height: 44px; }
+            #tourSkip { margin-right: auto; padding-left: 0; background: transparent; border: none; color: var(--muted); }
+
             #splash { position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; padding: 1.25rem; background: #fff; transition: opacity 0.25s; }
             #splash.done { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.25s, visibility 0s 0.25s; }
             #splash img { width: 100%; max-width: 460px; height: auto; }
@@ -1346,7 +1365,7 @@
                                 <option value="snack">🟤 Snack</option>
                             </select>
                         </div>
-                        <div>
+                        <div id="addMealName">
                             <label>Name *</label>
                             <input type="text" id="rName" placeholder="e.g., Chicken Alfredo or Garlic Bread" required>
                         </div>
@@ -1487,7 +1506,7 @@
                         </form>
                     </div>
 
-                    <div style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border);">
+                    <div id="sharePlanBox" style="margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px dashed var(--border);">
                         <strong style="font-size: 0.92rem;">🔗 Share this plan with someone at home</strong>
                         <div class="hint">They create an account and enter your invite code. Friends who want their own plan don't need a code.</div>
                         <div id="inviteCodeBox" style="display: none; font-size: 1.25rem; font-weight: 800; letter-spacing: 0.08em; margin: 0.5rem 0;"></div>
@@ -1549,6 +1568,13 @@
                             <div class="setting-desc" id="themeStatusText">Currently using Dark Mode</div>
                         </div>
                         <button type="button" class="primary" id="themeToggleBtn" onclick="toggleTheme()">☀️ Switch to Light Mode</button>
+                    </div>
+                    <div class="setting-row">
+                        <div>
+                            <div class="setting-title">App Tour</div>
+                            <div class="setting-desc">A one-minute look at what each screen does.</div>
+                        </div>
+                        <button type="button" onclick="startTour()">👋 Take the Tour</button>
                     </div>
                 </div>
             </section>
@@ -1747,6 +1773,21 @@
             </div>
         </div>
 
+        <!-- Guided tour: shown once to new accounts, and any time from Settings -->
+        <div id="tour">
+            <svg id="tourShade" aria-hidden="true"><path class="dim"></path><path class="ring"></path></svg>
+            <div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourText" tabindex="-1">
+                <div id="tourCount"></div>
+                <h2 id="tourTitle"></h2>
+                <p id="tourText"></p>
+                <div class="tour-actions">
+                    <button type="button" id="tourSkip" onclick="endTour()">Skip</button>
+                    <button type="button" id="tourBack" onclick="showTourStep(tourStep - 1)">Back</button>
+                    <button type="button" class="primary" id="tourNext" onclick="nextTourStep()">Next</button>
+                </div>
+            </div>
+        </div>
+
         <div class="toast" id="toast">Synced to Home Assistant</div>
 
         
@@ -1772,6 +1813,7 @@
             const HOUSEHOLD_KEY = 'mealPlannerHousehold';    // whose plan the copies above belong to
             const DEVICE_KEY = 'mealPlannerDevice';
             const JOIN_KEY = 'mealPlannerJoining';           // name and code typed at sign-up, until the email is confirmed
+            const TOUR_KEY = 'mealPlannerTourFor';           // new account that has not seen the tour yet
             const LEGACY_DB_KEY = 'mealPlannerOfflineDB_v1'; // pre-sync data: read only, never changed
 
             // ---------- Local copy ----------
@@ -2058,6 +2100,7 @@
                     backupToday(server);
                     if (first && !loadDB().recipes.length) offerLegacyData();
                     if (first) addSelfToHousehold();
+                    if (first && localStorage.getItem(TOUR_KEY) === user.uid) ui('startTour');
                 }, () => {
                     stopListening();
                     onDenied();
@@ -2485,10 +2528,12 @@
                     const res = await api('members/' + user.uid, 'PUT', record);
                     if (res.status === 401 || res.status === 403) throw new Error(clean ? 'That invite code is not right.' : 'Could not set up your plan.');
                     if (!res.ok) throw new Error('Could not join. Please try again.');
+                    if (!household) localStorage.setItem(TOUR_KEY, user.uid); // brand new, not switching plans
                     stopListening();
                     enter(name, target);
                 },
                 loaded: () => ready,
+                tourSeen: () => localStorage.removeItem(TOUR_KEY),
                 isMe: id => Boolean(user) && user.uid === id,
                 ownsPlan: () => Boolean(user) && household === user.uid,
                 getInvite: async function() {
@@ -2512,7 +2557,7 @@
                     stopListening();
                     localStorage.removeItem(SESSION_KEY); // logged out on purpose
                     await auth.signOut();
-                    [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY, JOIN_KEY].forEach(k => localStorage.removeItem(k));
+                    [DB_KEY, BASE_KEY, SESSION_KEY, HOUSEHOLD_KEY, JOIN_KEY, TOUR_KEY].forEach(k => localStorage.removeItem(k));
                 }
             };
 
@@ -3261,6 +3306,7 @@
             }
 
             function openAuthGate(tab = 'login', message = '') {
+                hideTour();
                 switchAuthTab(tab);
                 showAuthError(message);
                 const gate = document.getElementById('authGateModal');
@@ -5666,6 +5712,129 @@
                 closeRecipeCard();
                 if (id) openEditModal(id);
             }
+
+            // ---------- Guided tour ----------
+            // "show" lists the parts of the screen to light up. None means a card in the middle.
+            const TOUR = [
+                { tab: 'menu', title: 'Welcome to Meal Planner 👋',
+                  text: 'Plan your meals, and the app writes your shopping list. Here is a one-minute look around.' },
+                { tab: 'meals', show: ['#addMealName', '#rIng'], title: 'Add the meals you make',
+                  text: 'Give each meal a name and list its ingredients. Your shopping list is built from them, so put a comma between each one.' },
+                { tab: 'meals', show: ['.library-tools'], title: 'Find a meal',
+                  text: 'Your meals are saved on this screen. Search or filter them, then tap one to change it or see its recipe.' },
+                { tab: 'menu', show: ['.day-col.today .add-meal-btn'], title: 'Plan your days',
+                  text: 'Tap + Add meal on any day, choose breakfast, lunch, dinner or snack, then pick the meal. Hold and drag a planned meal to move it.' },
+                { tab: 'menu', show: ['#menuHeaderActions .surprise-btn'], title: 'Out of ideas?',
+                  text: 'Surprise Me fills days that have no dinner with dinners from your own meals.' },
+                { tab: 'pantry', show: ['#pantryBatchInput'], title: 'Add what you already have',
+                  text: 'Type items like Milk: 2. They are left off your shopping list, and used up as you cook your planned meals.' },
+                { tab: 'list', show: ['#shoppingListTitle', '#shoppingSubtitle', '.shopping-actions'], title: 'Your shopping list writes itself',
+                  text: 'It shows what your planned meals still need. Check things off as you shop, then tap Move Checked to Pantry when you get home.' },
+                { tab: 'settings', show: ['#sharePlanBox'], title: 'Share with your household',
+                  text: 'Send your invite code to someone at home, and you will both see the same plan, pantry and list.' },
+                { tab: 'menu', title: 'You are ready to go 🎉',
+                  text: 'Start by adding a few meals you make often. To see this again, go to Settings and tap Take the Tour.' }
+            ];
+            let tourStep = 0;
+            let tourTimer = null;
+
+            function startTour() {
+                document.getElementById('tour').classList.add('open');
+                clearInterval(tourTimer);
+                tourTimer = setInterval(placeTour, 200); // the screen behind can still change as the plan loads
+                showTourStep(0);
+            }
+
+            function hideTour() {
+                clearInterval(tourTimer);
+                document.getElementById('tour').classList.remove('open');
+            }
+
+            // Finished or skipped. It won't open by itself again.
+            function endTour() {
+                hideTour();
+                window.mealAccount.tourSeen();
+                switchTab('menu');
+            }
+
+            function nextTourStep() {
+                if (tourStep < TOUR.length - 1) { showTourStep(tourStep + 1); return; }
+                endTour();
+                if (recipes.length) return;
+                switchTab('meals');
+                window.scrollTo(0, 0);
+                const name = document.getElementById('rName');
+                name.scrollIntoView({ block: 'center' });
+                name.focus({ preventScroll: true });
+            }
+
+            function tourTargets() {
+                return (TOUR[tourStep].show || []).map(q => document.querySelector(q)).filter(el => el && el.offsetParent);
+            }
+
+            function showTourStep(i) {
+                tourStep = Math.max(0, Math.min(TOUR.length - 1, i));
+                const step = TOUR[tourStep], last = tourStep === TOUR.length - 1;
+                if (step.tab) switchTab(step.tab);
+                document.getElementById('tourCount').textContent = step.show ? `${tourStep} of ${TOUR.length - 2}` : '';
+                document.getElementById('tourTitle').textContent = step.title;
+                document.getElementById('tourText').textContent = step.text;
+                document.getElementById('tourSkip').style.visibility = last ? 'hidden' : '';
+                document.getElementById('tourBack').style.display = tourStep ? '' : 'none';
+                document.getElementById('tourNext').textContent = !tourStep ? 'Show Me' : !last ? 'Next' : recipes.length ? 'Done' : 'Add My First Meal';
+                const boxes = tourTargets().map(el => el.getBoundingClientRect());
+                let top = 0;
+                if (boxes.length) {
+                    const start = Math.min(...boxes.map(b => b.top)), size = Math.max(...boxes.map(b => b.bottom)) - start;
+                    // On a short screen, start higher so the card still fits underneath.
+                    const room = window.innerHeight - document.querySelector('.bottom-nav').offsetHeight - size - document.getElementById('tourCard').offsetHeight - 40;
+                    top = start + window.scrollY - Math.max(12, Math.min(90, room));
+                }
+                window.scrollTo({ top: top, behavior: 'instant' });
+                placeTour();
+                document.getElementById('tourCard').focus({ preventScroll: true }); // so screen readers read each step
+            }
+
+            // Cuts holes in the shade over the lit-up parts and puts the card where it doesn't cover them.
+            function placeTour() {
+                const W = window.innerWidth, H = window.innerHeight, card = document.getElementById('tourCard');
+                const hole = (l, t, r, b) => {
+                    const c = 10;
+                    return `M${l + c} ${t}H${r - c}Q${r} ${t} ${r} ${t + c}V${b - c}Q${r} ${b} ${r - c} ${b}H${l + c}Q${l} ${b} ${l} ${b - c}V${t + c}Q${l} ${t} ${l + c} ${t}Z`;
+                };
+                const boxes = tourTargets().map(el => el.getBoundingClientRect());
+                let holes = '', x = (W - card.offsetWidth) / 2, y = (H - card.offsetHeight) / 2;
+                if (boxes.length) {
+                    const left = Math.max(4, Math.min(...boxes.map(b => b.left)) - 8), right = Math.min(W - 4, Math.max(...boxes.map(b => b.right)) + 8);
+                    const top = Math.min(...boxes.map(b => b.top)) - 8, bottom = Math.max(...boxes.map(b => b.bottom)) + 8;
+                    holes = hole(left, top, right, bottom);
+                    const tab = document.getElementById(`nav-${TOUR[tourStep].tab}`).getBoundingClientRect();
+                    holes += hole(tab.left + 2, tab.top + 2, tab.right - 2, tab.bottom - 2);
+                    x = (left + right - card.offsetWidth) / 2;
+                    const floor = tab.top > H / 2 ? tab.top : H; // the tabs are at the bottom of the screen
+                    const below = bottom + 12, above = top - 12 - card.offsetHeight;
+                    y = below + card.offsetHeight <= floor - 8 || above < 12 ? Math.min(below, floor - 8 - card.offsetHeight) : above;
+                }
+                card.style.left = `${Math.max(12, Math.min(x, W - 12 - card.offsetWidth))}px`;
+                card.style.top = `${Math.max(12, y)}px`;
+                document.querySelector('#tourShade .dim').setAttribute('d', `M0 0H${W}V${H}H0Z${holes}`);
+                document.querySelector('#tourShade .ring').setAttribute('d', holes);
+            }
+            window.addEventListener('resize', () => { if (document.getElementById('tour').classList.contains('open')) showTourStep(tourStep); });
+
+            document.addEventListener('keydown', e => {
+                if (!document.getElementById('tour').classList.contains('open')) return;
+                if (e.key === 'Escape') endTour();
+                else if (e.key === 'ArrowRight' && tourStep < TOUR.length - 1) showTourStep(tourStep + 1);
+                else if (e.key === 'ArrowLeft') showTourStep(tourStep - 1);
+                else if (e.key === 'Tab') {
+                    // Keep the keyboard on the card, not the screen behind it.
+                    const buttons = [...document.querySelectorAll('#tourCard button')].filter(b => b.offsetParent && b.style.visibility !== 'hidden');
+                    const at = buttons.indexOf(document.activeElement);
+                    buttons[(at + (e.shiftKey ? (at < 0 ? 0 : -1) : 1) + buttons.length) % buttons.length].focus();
+                } else return;
+                if (e.key !== 'Escape') e.preventDefault();
+            });
 
             applyTheme(localStorage.getItem('mealPlannerTheme') || 'dark');
         </script>
