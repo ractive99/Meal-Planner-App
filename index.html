@@ -405,7 +405,7 @@
                 align-items: center;
                 gap: 1px;
             }
-            .swap-eatout-btn, .clear-meal {
+            .swap-eatout-btn, .leftover-btn, .clear-meal {
                 background: transparent;
                 border: none;
                 color: var(--muted);
@@ -414,7 +414,7 @@
                 min-height: 28px;
                 border-radius: 6px;
             }
-            .swap-eatout-btn:hover {
+            .swap-eatout-btn:hover, .leftover-btn:hover {
                 color: var(--cat-out-accent);
                 background: rgba(246, 173, 85, 0.14);
             }
@@ -423,6 +423,17 @@
                 background: rgba(239, 83, 80, 0.12);
             }
             .scheduled-title { font-weight: 700; font-size: 0.88rem; margin-bottom: 0.25rem; padding-right: 3.1rem; }
+            .has-leftover-btn .scheduled-title { padding-right: 4.9rem; }
+            .scheduled-card.leftovers { border-style: dashed; }
+            .leftovers .scheduled-title { padding-right: 1.8rem; }
+            @media (min-width: 821px) { /* seven narrow columns: the buttons get a row of their own */
+                .has-leftover-btn .card-top-actions { position: static; justify-content: flex-end; margin: -0.3rem -0.4rem 0 0; }
+                .has-leftover-btn .scheduled-title { padding-right: 0; }
+            }
+            .leftover-day { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.55rem; }
+            .leftover-day > span { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+            .leftover-day small { display: block; font-weight: 400; color: var(--muted); }
+            .leftover-day button { flex: none; min-height: 44px; }
             .on-hand-box {
                 background: linear-gradient(180deg, rgba(246, 173, 85, 0.10) 0%, var(--panel) 100%);
                 border: 1px solid var(--cat-out-border);
@@ -1751,6 +1762,17 @@
 
         <!-- Surprise Me Auto-Fill Modal -->
         <!-- Which meal of the day to add -->
+        <div class="modal-backdrop" id="leftoverModal" onclick="if (event.target === this) closeLeftovers()">
+            <div class="modal" style="max-width: 420px;" role="dialog" aria-modal="true" aria-labelledby="leftoverTitle">
+                <div class="modal-header">
+                    <h2 id="leftoverTitle"></h2>
+                    <button type="button" onclick="closeLeftovers()" aria-label="Close" style="padding: 0.25rem 0.65rem;">✕</button>
+                </div>
+                <div class="hint">When will you eat them? Leftovers add nothing to the shopping list.</div>
+                <div id="leftoverDays"></div>
+            </div>
+        </div>
+
         <div class="modal-backdrop" id="slotModal" onclick="if (event.target === this) closeSlotModal()">
             <div class="modal" style="max-width: 380px;">
                 <div class="modal-header">
@@ -2912,6 +2934,7 @@
                             id: Number(r.id) || Number(p.recipe_id) || pid,
                             plan_item_id: pid,
                             recipe_id: Number(p.recipe_id) || 0,
+                            leftover_of: Number(p.leftover_of) || 0,
                             plan_date: d,
                             user_id: Number(p.user_id || qUserId),
                             name: resolvedName,
@@ -2948,6 +2971,7 @@
                         slot: slotFor(body.slot, categoryOf({ category: body.category || r.category })),
                         who: body.who || '',
                         custom_label: body.custom_label || '',
+                        leftover_of: Number(body.leftover_of) || 0,
                         name: resolvedName,
                         recipe_name: resolvedName
                     };
@@ -4062,6 +4086,40 @@
                 }
             }
 
+            // ---------- Leftovers ----------
+            // Saved as a label with no recipe behind it, so it needs no groceries and takes nothing from the
+            // pantry, also on a phone that still has an older version and in Home Assistant.
+            function openLeftovers(planItemId) {
+                const meal = allPlanItems.find(p => p.plan_item_id === planItemId);
+                if (!meal) return;
+                document.getElementById('leftoverTitle').textContent = `🥡 Leftover ${meal.name}`;
+                const [y, m, d] = meal.plan_date.split('-').map(Number), now = new Date();
+                const first = new Date(Math.max(new Date(y, m - 1, d + 1), new Date(now.getFullYear(), now.getMonth(), now.getDate())));
+                document.getElementById('leftoverDays').innerHTML = [0, 1, 2, 3].map(i => {
+                    const iso = formatISO(new Date(first.getFullYear(), first.getMonth(), first.getDate() + i));
+                    const planned = allPlanItems.filter(p => p.plan_date === iso && ['lunch', 'dinner'].includes(p.slot)).map(p => p.name);
+                    return `<div class="leftover-day"><span>${formatFriendlyDate(iso)}<small>${escapeHTML(planned.join(', ') || 'Nothing planned')}</small></span>
+                        ${['lunch', 'dinner'].map(slot => `<button type="button" class="slot-${slot}" onclick="addLeftovers(${planItemId}, '${iso}', '${slot}')">${CATEGORY_LABELS[slot]}</button>`).join('')}</div>`;
+                }).join('');
+                document.getElementById('leftoverModal').classList.add('open');
+            }
+
+            function closeLeftovers() {
+                document.getElementById('leftoverModal').classList.remove('open');
+            }
+
+            async function addLeftovers(planItemId, iso, slot) {
+                const meal = allPlanItems.find(p => p.plan_item_id === planItemId);
+                closeLeftovers();
+                if (!meal) return;
+                await window.offlineApiFetch(`/api/plan?user_id=${currentUserId}`, {
+                    method: 'POST',
+                    body: JSON.stringify({ plan_date: iso, slot, who: meal.who, category: meal.category, custom_label: `Leftovers: ${meal.name}`, leftover_of: meal.recipe_id })
+                });
+                await loadAll();
+                showToast(`Leftovers added to ${formatFriendlyDate(iso)} ✓`);
+            }
+
             function askMealTime(iso) {
                 document.getElementById('slotModalDay').textContent = formatFriendlyDate(iso);
                 document.getElementById('slotChoices').innerHTML = SLOTS.map(slot =>
@@ -4544,20 +4602,22 @@
                     const cat = item.category;
                     const starPrefix = item.kid_friendly ? '⭐ ' : '';
                     return `
-                        <div class="scheduled-card cat-${escapeHTML(cat)}"
+                        <div class="scheduled-card cat-${escapeHTML(cat)} ${item.leftover_of ? 'leftovers' : 'has-leftover-btn'}"
                              draggable="true"
                              ondragstart="handleCardDragStart(event, ${item.plan_item_id}, '${iso}')"
                              ondragend="handleCardDragEnd(event)"
                              ontouchstart="handleCardTouchStart(event, ${item.plan_item_id}, '${iso}')"
-                             onclick="event.stopPropagation(); if (!suppressCardClick) openEditModal(${item.id}, '${iso}', ${item.plan_item_id})">
+                             onclick="event.stopPropagation(); if (!suppressCardClick) openEditModal(${item.leftover_of || item.id}, '${iso}', ${item.plan_item_id})">
                             <div class="card-top-actions">
-                                ${cat !== 'eating_out' ? `<button class="swap-eatout-btn" title="Skip meal & swap to Takeout (moves meal to On Hand)"
+                                ${!item.leftover_of ? `<button class="leftover-btn" title="Plan leftovers of this meal"
+                                        onclick="event.stopPropagation(); openLeftovers(${item.plan_item_id})">🥡</button>` : ''}
+                                ${cat !== 'eating_out' && !item.leftover_of ? `<button class="swap-eatout-btn" title="Skip meal & swap to Takeout (moves meal to On Hand)"
                                         onclick="event.stopPropagation(); swapToEatOut(${item.plan_item_id}, '${jsArg(item.name)}')">🍔</button>` : ''}
                                 <button class="clear-meal" title="Remove from day"
                                         onclick="event.stopPropagation(); removePlanItem(${item.plan_item_id})">✕</button>
                             </div>
                             ${!SLOTS.includes(cat) ? `<div class="scheduled-badge">${CATEGORY_LABELS[cat] || 'Meal'}</div>` : ''}
-                            <div class="scheduled-title">${starPrefix}${escapeHTML(item.name)}</div>
+                            <div class="scheduled-title">${item.leftover_of ? '🥡 ' : ''}${starPrefix}${escapeHTML(item.name)}</div>
                             ${item.who ? `<div class="scheduled-who">👤 ${escapeHTML(whoNames(item.who))}</div>` : ''}
                             ${item.notes ? `<div class="scheduled-notes">📝 ${escapeHTML(item.notes)}</div>` : ''}
                         </div>
