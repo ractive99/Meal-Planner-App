@@ -1220,6 +1220,12 @@
             #starterList, #sharedList { overflow-y: auto; min-height: 0; margin: 0.4rem 0 0.9rem; }
             #starterList h3, #sharedList h3 { margin: 0.8rem 0 0.45rem; font-size: 0.9rem; }
             #starterList .checkbox-row, #sharedList .checkbox-row { margin-bottom: 0.45rem; }
+            .food-notice { border: 1px solid #f59e0b; border-radius: 12px; background: var(--panel); padding: 0.8rem 0.9rem; margin-bottom: 0.8rem; font-size: 0.9rem; }
+            .food-notice > div { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-top: 0.4rem; overflow-wrap: anywhere; }
+            .food-notice > div:first-child { margin-top: 0; }
+            .food-notice button { flex: none; min-height: 38px; padding: 0.3rem 0.8rem; font-size: 0.84rem; }
+            .timer-btn { background: none; border: none; padding: 0.35rem 0; min-height: 32px; font-size: 0.78rem; font-weight: 600; color: var(--muted); text-align: left; text-decoration: underline; }
+            .timer-btn.soon { color: #f59e0b; }
             #sharedTabs { display: flex; gap: 0.5rem; margin-bottom: 0.7rem; }
             #sharedTabs button { flex: 1; min-height: 44px; padding: 0.4rem 0.3rem; font-size: 0.86rem; }
             #friendAdd { display: flex; gap: 0.5rem; margin: 0.4rem 0 0.8rem; }
@@ -1325,6 +1331,9 @@
                     </div>
                 </div>
             </header>
+
+            <!-- Produce that is about to go bad, or was just taken out of the pantry -->
+            <div id="foodNotices" aria-live="polite"></div>
 
             <!-- TAB 1: MENU (1W / 2W / 4W CALENDAR) -->
             <section id="tab-menu" class="tab-view active">
@@ -1446,7 +1455,7 @@
                         <div>
                             <h2>🧊 Pantry &amp; Freezer Inventory</h2>
                             <div class="hint" style="margin-bottom: 0;">
-                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and a meal's ingredients are used up when its planned day ends.
+                                Track what you already have on hand. Quantities automatically subtract from your Shopping List, and a meal's ingredients are used up when its planned day ends. Fresh produce gets a timer and is taken out after its last day.
                             </div>
                         </div>
                     </div>
@@ -1932,7 +1941,7 @@
                 appId: "1:630723567927:web:50f25cb254dd0e03c8fab2"
             };
 
-            const COLLECTIONS = ['recipes', 'plan', 'pantry', 'custom_shopping', 'grocery_checked', 'grocery_cleared', 'prices', 'people'];
+            const COLLECTIONS = ['recipes', 'plan', 'pantry', 'custom_shopping', 'grocery_checked', 'grocery_cleared', 'prices', 'people', 'spoiled'];
             const DB_KEY = 'mealPlannerShared_v1';          // this device's working copy
             const BASE_KEY = 'mealPlannerSharedBase_v1';    // what the server last had; the difference is unsent changes
             const SESSION_KEY = 'mealPlannerSignedIn';
@@ -2224,7 +2233,7 @@
                     deniedFor = null;
                     if (changed || first) ui('onSharedDataChanged');
                     push();
-                    settleCookedMeals();
+                    settleCookedMeals().then(checkProduceSoon);
                     backupToday(server);
                     if (first && !loadDB().recipes.length) offerLegacyData();
                     if (first) addSelfToHousehold();
@@ -2607,6 +2616,42 @@
                 delete meal.used;
             }
 
+            // ---------- Produce timers ----------
+            // Fresh produce has a last day in use_by, or 'none' if someone turned its timer off.
+            const dayFrom = n => { const d = new Date(); return formatISO(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+
+            function setTimer(item, restart) {
+                if (item.use_by === 'none') return;
+                const life = Number(item.quantity) > 0 && produceLife(item.name);
+                if (!life || ((item.location || 'Freezer') === 'Freezer' && !life.neverFrozen)) { delete item.use_by; return; }
+                if (restart || !item.use_by) item.use_by = dayFrom(life.days);
+            }
+
+            // Cooked meals come first, so what was eaten is not called spoiled. The wait is for another
+            // phone that has marked a meal as cooked but is still sending the new pantry counts.
+            let produceTimer = null;
+            function checkProduceSoon() {
+                clearTimeout(produceTimer);
+                produceTimer = setTimeout(checkProduce, 2500);
+            }
+
+            // Gives timers to produce that has none yet, and takes out what is past its last day. Each
+            // removal is noted in "spoiled" under the item's own id, so two phones doing it make one note.
+            function checkProduce() {
+                const db = loadDB();
+                if (!ready || !user || !connected || settling || mealsToSettle(db).length) return;
+                const before = JSON.stringify([db.pantry, db.spoiled]), today = dayFrom(0);
+                db.pantry.forEach(item => setTimer(item, false));
+                const gone = db.pantry.filter(item => item.use_by && item.use_by !== 'none' && item.use_by < today);
+                const ids = new Set(gone.map(item => String(item.id)));
+                db.pantry = db.pantry.filter(item => !gone.includes(item));
+                db.spoiled = db.spoiled.filter(x => x.on > dayFrom(-14) && !ids.has(String(x.id)))
+                    .concat(gone.map(({ id, name, quantity, location, use_by }) => ({ id, name, quantity, location: location || 'Freezer', use_by, on: today })));
+                if (JSON.stringify([db.pantry, db.spoiled]) === before) return;
+                saveDB(db);
+                ui('onSharedDataChanged');
+            }
+
             let settling = false;
             async function settleCookedMeals() {
                 const claims = () => Object.keys((readJSON(BASE_KEY) || {})._claims || {});
@@ -2653,7 +2698,7 @@
                     settling = false;
                 }
             }
-            window.settleCookedMeals = settleCookedMeals;
+            window.settleCookedMeals = () => settleCookedMeals().then(checkProduceSoon);
 
             // ---------- Shopping list ticks ----------
             function groceryRecord(key, extra) {
@@ -2984,7 +3029,7 @@
                 auth = firebase.auth();
                 firebase.database().ref('.info/connected').on('value', s => {
                     connected = s.val() === true;
-                    if (connected) { push(); settleCookedMeals(); }
+                    if (connected) { push(); settleCookedMeals().then(checkProduceSoon); }
                     ui('renderSyncStatus');
                 });
                 window.addEventListener('online', () => push());
@@ -3317,11 +3362,27 @@
                     return jsonResp({ status: 'restored' }, 200);
                 }
 
+                // --- PAST ITS LAST DAY ---
+                if (path === '/api/spoiled' && method === 'GET') return jsonResp(db.spoiled, 200);
+                const mSpoiled = path.match(/^\/api\/spoiled\/(\d+)\/restore$/);
+                if (mSpoiled) {
+                    const note = db.spoiled.find(function(x) { return String(x.id) === mSpoiled[1]; });
+                    if (!note) return jsonResp({ detail: 'Not found' }, 404);
+                    db.spoiled = db.spoiled.filter(function(x) { return x !== note; });
+                    if (!db.pantry.some(function(x) { return String(x.id) === String(note.id); })) {
+                        db.pantry.push({ id: note.id, user_id: 1, name: note.name, quantity: note.quantity, unit: '', location: note.location, use_by: dayFrom(2), restored: newId() });
+                    }
+                    saveDB(db);
+                    return jsonResp({ status: 'restored' }, 200);
+                }
+
                 // --- PANTRY ---
                 if (path === '/api/pantry/combine' && method === 'POST') {
                     const items = body.ids.map(function(id) { return db.pantry.find(function(x) { return x.id === id; }); }).filter(Boolean);
                     if (!items.length) return jsonResp({ detail: 'Not found' }, 404);
                     items[0].quantity = roundQty(items.reduce(function(sum, x) { return sum + (Number(x.quantity) || 0); }, 0));
+                    const days = items.map(function(x) { return x.use_by; }).filter(function(d) { return d && d !== 'none'; }).sort();
+                    if (days.length && items[0].use_by !== 'none') items[0].use_by = days[0];
                     db.pantry = db.pantry.filter(function(x) { return !items.includes(x) || x === items[0]; });
                     saveDB(db);
                     return jsonResp(items[0], 200);
@@ -3333,6 +3394,7 @@
                     if (method === 'PUT' || method === 'PATCH') {
                         if (pIdx !== -1) {
                             const item = db.pantry[pIdx];
+                            const was = Object.assign({}, item);
                             if (body.delta !== undefined && body.delta !== null) {
                                 item.quantity = Math.max(0, roundQty(Number(item.quantity || 0) + Number(body.delta)));
                             }
@@ -3348,6 +3410,9 @@
                             if (body.unit !== undefined) {
                                 item.unit = String(body.unit);
                             }
+                            if (itemKey(was.name) !== itemKey(item.name)) delete item.use_by; // a different food
+                            setTimer(item, !(Number(was.quantity) > 0)); // restocked after running out
+                            if (body.good_for !== undefined) item.use_by = body.good_for > 0 ? dayFrom(body.good_for) : 'none';
                             saveDB(db);
                             return jsonResp(item, 200);
                         }
@@ -3372,6 +3437,7 @@
                         });
                         if (existing) {
                             existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
+                            setTimer(existing, true);
                         } else {
                             db.pantry.push({
                                 id: newId(),
@@ -3381,6 +3447,7 @@
                                 unit: body.unit || '',
                                 location: loc
                             });
+                            setTimer(db.pantry[db.pantry.length - 1], true);
                         }
                         saveDB(db);
                     }
@@ -3401,8 +3468,10 @@
                             });
                             if (existing) {
                                 existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
+                                setTimer(existing, true);
                             } else {
                                 db.pantry.push({ id: newId(), user_id: qUserId, name: name, quantity: qty, unit: '', location: itemLoc });
+                                setTimer(db.pantry[db.pantry.length - 1], true);
                             }
                         });
                         saveDB(db);
@@ -3417,8 +3486,10 @@
                         });
                         if (existing) {
                             existing.quantity = roundQty(Number(existing.quantity || 0) + qty);
+                            setTimer(existing, true);
                         } else {
                             db.pantry.push({ id: newId(), user_id: qUserId, name: name, quantity: qty, unit: '', location: loc });
+                            setTimer(db.pantry[db.pantry.length - 1], true);
                         }
                     });
                     saveDB(db);
@@ -4174,6 +4245,7 @@
                 allPlanItems = await (await window.offlineApiFetch(`/api/plan?user_id=${currentUserId}`)).json();
                 customShoppingItems = await (await window.offlineApiFetch(`/api/shopping/custom?user_id=${currentUserId}`)).json();
                 pantryItems = await (await window.offlineApiFetch(`/api/pantry?user_id=${currentUserId}`)).json();
+                spoiledItems = await (await window.offlineApiFetch('/api/spoiled')).json();
                 householdPeople = await (await window.offlineApiFetch('/api/people')).json();
                 cachedItemPrices = await (await window.offlineApiFetch('/api/prices')).json();
                 planMap = {};
@@ -5033,6 +5105,93 @@
             }
 
             let pantryItems = [];
+            let spoiledItems = [];
+
+            // How many days fresh produce usually keeps, mostly the short end of the USDA FoodKeeper and
+            // university extension guides. "!" marks what nobody freezes, so it is timed wherever it is kept.
+            const PRODUCE_DAYS = `
+                30 butternut, acorn squash, spaghetti squash, garlic
+                7 !green onion, !scallion, !chive
+                21 sweet potato, yam, ginger
+                30 !potato, onion, shallot
+                14 !cabbage, !celery, bell pepper, pepper, !radish, beet, turnip, parsnip, leek
+                5 collard, chard, bok choy, !lettuce, !romaine, !salad, !spring mix, !mixed green, !arugula, !coleslaw, !slaw, spinach, kale, green
+                7 !cucumber, tomato, mushroom, grape, zucchini, squash, blueberry, blueberries, cherry, cherries, cauliflower
+                10 jalapeno, serrano
+                21 carrot, orange, lemon, lime, grapefruit
+                28 apple, cranberry, cranberries
+                3 strawberry, strawberries, raspberry, raspberries, blackberry, blackberries, berry, berries, corn
+                4 asparagus, avocado, okra, snap pea, snow pea, pea
+                5 broccoli, green bean, brussel, brussels, eggplant, banana, peach, nectarine, pear, plum, mango, pineapple, cilantro, parsley, basil, dill, mint, thyme, rosemary, sage, herb
+                7 melon, watermelon, cantaloupe, kiwi
+            `.trim().split('\n').flatMap(line => {
+                const [, days, names] = line.trim().match(/^(\d+) (.*)$/);
+                return names.split(', ').map(n => ({ days: Number(days), neverFrozen: n[0] === '!', rx: new RegExp(`\\b${n.replace('!', '')}(e?s)?\\b`) }));
+            });
+
+            // Null for anything that isn't fresh produce.
+            function produceLife(name) {
+                if (isLeftover(name) || getGroceryAisle(name) !== '🥬 Produce') return null;
+                const s = name.toLowerCase().replace(/ñ/g, 'n').replace(/-/g, ' ');
+                return PRODUCE_DAYS.find(p => p.rx.test(s)) || { days: 7, neverFrozen: false };
+            }
+
+            const daysLeft = iso => Math.round((parseISOLocal(iso) - parseISOLocal(formatISO(new Date()))) / 86400000);
+
+            function timerHTML(p) {
+                if (!p.use_by || !(Number(p.quantity) > 0)) return '';
+                const left = p.use_by === 'none' ? null : daysLeft(p.use_by);
+                const text = left === null ? 'No timer' : left < 0 ? 'Past its last day' : left === 0 ? 'Last day is today'
+                    : `Good until ${formatFriendlyDate(p.use_by)} (${left} day${left === 1 ? '' : 's'})`;
+                return `<button type="button" class="timer-btn ${left !== null && left < 2 ? 'soon' : ''}" title="Change timer" onclick="editTimer(${Number(p.id)})">⏱️ ${text}</button>`;
+            }
+
+            async function editTimer(id) {
+                const item = pantryItems.find(p => Number(p.id) === id);
+                if (!item) return;
+                const now = item.use_by === 'none' ? (produceLife(item.name) || { days: 7 }).days : Math.max(0, daysLeft(item.use_by));
+                const typed = prompt(`How many more days is ${item.name} good for? Type 0 for no timer.`, String(now || 1));
+                if (typed === null) return;
+                const days = Number(typed.trim() || NaN);
+                if (!Number.isInteger(days) || days < 0 || days > 365) { showToast('Enter a whole number of days, like 5'); return; }
+                await window.offlineApiFetch(`/api/pantry/${id}`, { method: 'PUT', body: JSON.stringify({ good_for: days }) });
+                await loadAll();
+                showToast(days ? `Timer set for ${days} day${days === 1 ? '' : 's'} ✓` : 'Timer off ✓');
+            }
+
+            // Each person dismisses these on their own device. A reminder comes back on the last day.
+            const NOTICES_KEY = 'mealPlannerNoticesSeen';
+            let shownNotices = { soon: [], gone: [] };
+
+            function renderFoodNotices() {
+                const box = document.getElementById('foodNotices');
+                let seen = [];
+                try { seen = JSON.parse(localStorage.getItem(NOTICES_KEY)) || []; } catch (e) {}
+                const soon = pantryItems.filter(p => p.use_by && p.use_by !== 'none' && Number(p.quantity) > 0 && daysLeft(p.use_by) < 2)
+                    .map(p => ({ key: `soon:${p.id}:${p.use_by}:${daysLeft(p.use_by)}`, name: p.name, left: daysLeft(p.use_by) })).filter(n => !seen.includes(n.key));
+                const gone = spoiledItems.map(x => ({ key: `gone:${x.id}:${x.on}`, id: x.id, name: x.name, quantity: x.quantity })).filter(n => !seen.includes(n.key));
+                shownNotices = { soon: soon.map(n => n.key), gone: gone.map(n => n.key) };
+                box.innerHTML = (soon.length ? `
+                    <div class="food-notice" role="status"><div><strong>⏰ Use these soon</strong><button type="button" onclick="dismissNotices('soon')">OK</button></div>
+                        ${soon.sort((a, b) => a.left - b.left).map(n => `<div><span>${escapeHTML(n.name)}: ${n.left < 0 ? 'past its last day' : `last day is ${n.left ? 'tomorrow' : 'today'}`}</span></div>`).join('')}
+                    </div>` : '') + (gone.length ? `
+                    <div class="food-notice" role="status"><div><strong>🗑️ Taken out of your pantry</strong><button type="button" onclick="dismissNotices('gone')">OK</button></div>
+                        ${gone.map(n => `<div><span>${escapeHTML(n.name)} (${Number(n.quantity)}) passed its last day</span><button type="button" onclick="putBackSpoiled(${Number(n.id)})">Still Good</button></div>`).join('')}
+                    </div>` : '');
+            }
+
+            function dismissNotices(kind) {
+                let seen = [];
+                try { seen = JSON.parse(localStorage.getItem(NOTICES_KEY)) || []; } catch (e) {}
+                localStorage.setItem(NOTICES_KEY, JSON.stringify(seen.concat(shownNotices[kind]).slice(-200)));
+                renderFoodNotices();
+            }
+
+            async function putBackSpoiled(id) {
+                const res = await window.offlineApiFetch(`/api/spoiled/${id}/restore`, { method: 'POST', body: '{}' });
+                await loadAll();
+                showToast(res.ok ? 'Put back for 2 more days ✓' : 'Someone already put that back');
+            }
 
             // An amount as people type it: 2, 1.5, .5, 1/2 or 1 1/2.
             const AMOUNT = '(?:\\d+\\s+)?\\d+\\/\\d+|\\d+(?:\\.\\d+)?|\\.\\d+';
@@ -5406,6 +5565,7 @@
                 if (!container) return;
 
                 renderPantryTwins();
+                renderFoodNotices();
 
                 // "2 cans chicken" is listed under C, not 2.
                 const sortName = p => p.name.replace(/^[^\p{L}]+/u, '');
@@ -5453,6 +5613,7 @@
                                 <div style="font-size: 0.78rem; color: var(--muted);">
                                     ${qty > 0 ? `Skipping up to ${qty}× from Shopping List` : 'Out of stock (0) — tap + to restock'}
                                 </div>
+                                ${timerHTML(p)}
                             </div>
                             <div style="display: flex; align-items: center; gap: 0.45rem;">
                                 <div class="qty-stepper">
@@ -5726,7 +5887,7 @@
                 ['🥩 Meat & Seafood', 'chicken, beef, hamburger, burger, patty, patties, steak, pork, bacon, sausage, kielbasa, keilbasa, turkey, ham, meatball, shrimp, salmon, fish, catfish, tuna, tilapia, cod, walleye, pollock, scallop, crab, lobster, hot-dog, roast, brisket, pepperoni, salami, pastrami, bologna, meat, lunch-meat, sirloin, ribeye, filet, fillet, rib, short rib, sparerib, chuck, bottom round, boston butt, drumstick, wing, brat, bratwurst, chorizo, andouille, breakfast link, frank, wiener, weiner, lamb, veal, venison'],
                 ['🥫 Pantry & Dry Goods', 'pasta, spaghetti, macaroni, penne, rotini, fettuccine, linguine, angel hair, rigatoni, farfalle, ziti, shell, orzo, lasagna, manicotti, ramen, kraft dinner, knorr, rice, quinoa, flour, sugar, alfredo, marinara, prego, ragu, pesto, queso, nacho cheese, salsa, manwich, bean, chickpea, lentil, split pea, hominy, water chestnut, bamboo shoot, green chile, green chili, chili, olive, relish, caper, pickle, sauerkraut, artichoke heart, spice, ketchup, mustard, dijon, mayo, mayonnaise, miracle whip, ranch, thousand island, worcestershire, teriyaki, a1, sriracha, hoisin, liquid smoke, cooking spray, nonstick spray, pam, baking soda, yeast, vanilla extract, cumin, oregano, cinnamon, bay leaf, bay leaves, lawry, nutmeg, turmeric, old bay, shake n bake, shake and bake, chocolate, cocoa, frosting, jello, gelatin, jiffy, bisquick, agave, honey, cereal, oat, oatmeal, granola, almond, walnut, pecan, cashew, peanut, nut, fruit snack, pop-tart, toaster pastry, ritz, saltine, pretzel, dorito, frito, cheeto, lay, marshmallow, cookie, oreo, candy, raisin, craisin, coconut, crouton, velveeta shell, shortening'],
                 ['🧀 Dairy & Refrigerated', 'milk, chocolate milk, buttermilk, cheese, cheddar, mozzarella, parmesan, colby, colby jack, monterey jack, swiss, provolone, kraft single, feta, gouda, brie, gruyere, ricotta, velveeta, butter, margarine, cream, half and half, half & half, creamer, whipped topping, cool-whip, yogurt, egg, dough, hummus, guacamole, dip, tofu, tortellini, ravioli, gnocchi'],
-                ['🥬 Produce', 'apple, banana, orange, pear, peach, nectarine, kiwi, plum, cherry, cherries, melon, watermelon, cantaloupe, mango, pineapple, grapefruit, grape, berry, berries, strawberry, strawberries, blueberry, blueberries, raspberry, raspberries, blackberry, blackberries, cranberry, cranberries, lemon, lime, avocado, lettuce, romaine, salad, mixed green, kale, arugula, spinach, cabbage, coleslaw, broccoli, cauliflower, carrot, potato, yam, onion, shallot, scallion, chive, garlic, ginger, tomato, pepper, jalapeno, serrano, celery, cucumber, squash, zucchini, eggplant, mushroom, baby bella, portobello, asparagus, brussel sprout, brussels sprout, snap pea, snow pea, pea, okra, corn, cilantro, parsley, basil, thyme, rosemary, sage, dill, mint, herb, vegetable, veggie'],
+                ['🥬 Produce', 'apple, banana, orange, pear, peach, nectarine, kiwi, plum, cherry, cherries, melon, watermelon, cantaloupe, mango, pineapple, grapefruit, grape, berry, berries, strawberry, strawberries, blueberry, blueberries, raspberry, raspberries, blackberry, blackberries, cranberry, cranberries, lemon, lime, avocado, lettuce, romaine, salad, mixed green, kale, arugula, spinach, cabbage, coleslaw, broccoli, cauliflower, carrot, potato, yam, onion, shallot, scallion, chive, garlic, ginger, tomato, pepper, jalapeno, serrano, celery, cucumber, squash, zucchini, eggplant, mushroom, baby bella, portobello, asparagus, brussel sprout, brussels sprout, snap pea, snow pea, pea, okra, corn, cilantro, parsley, collard, chard, bok choy, radish, beet, turnip, parsnip, leek, basil, thyme, rosemary, sage, dill, mint, herb, vegetable, veggie'],
                 ['❄️ Frozen', 'pizza, waffle, california blend, puff pastry, ice'],
                 ['🥫 Pantry & Dry Goods', 'vanilla, pudding']
             ].map(([aisle, words]) => [aisle, new RegExp('\\b(' + words.split(', ').map(w => w.replace(/-/g, ' ?')).join('|') + ')(e?s)?\\b')]);
@@ -7070,7 +7231,7 @@
                   tips: ['Part amounts work too, like Butter: 1/2.', 'Use the same name as in your meals. Egg and Eggs count as the same.'] },
                 { tab: 'pantry', show: ['#pantryFilterBar', '#pantrySearch'], title: 'Keep track of your stock',
                   text: 'Your items are listed here from A to Z. Tap + or − to change an amount, or ✏️ to type one.',
-                  tips: ['When a planned day ends, that meal\'s ingredients are taken off for you.'] },
+                  tips: ['When a planned day ends, that meal\'s ingredients are taken off for you.', 'Fresh produce has a timer. You are told the day before it runs out, and it is taken out after its last day.'] },
                 { tab: 'list', show: ['#shoppingListTitle', '#shoppingSubtitle', '.shopping-actions'], title: 'Your shopping list writes itself',
                   text: 'It shows what your planned meals still need. Check things off as you shop.',
                   tips: ['At home, tap Move Checked to Pantry to put it all away.', 'Text List sends it to whoever is at the store.'] },
